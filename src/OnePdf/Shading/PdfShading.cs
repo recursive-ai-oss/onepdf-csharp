@@ -1,3 +1,4 @@
+using System.Threading;
 using OnePdf.Content;
 using OnePdf.Functions;
 
@@ -31,11 +32,16 @@ public sealed class PdfShading
     private readonly double[]? _background;
     private readonly PdfMatrix _inverse;
     private readonly bool _invertible;
+    private readonly PdfDocument? _doc;
+    private readonly int _objNum;
+    private int _limitHit;
 
     internal PdfShading(
         PdfDictionary dictionary, int type, PdfColorSpace space, PdfFunction? function, double[] domain, double[] coords, bool[] extend,
-        PdfMatrix matrix, double[]? background, PdfBounds? bbox, bool antiAlias, PdfShadingMesh? mesh)
+        PdfMatrix matrix, double[]? background, PdfBounds? bbox, bool antiAlias, PdfShadingMesh? mesh, PdfDocument? document = null, int objectNumber = -1)
     {
+        _doc = document;
+        _objNum = objectNumber;
         Dictionary = dictionary;
         ShadingType = type;
         ColorSpace = space;
@@ -59,6 +65,14 @@ public sealed class PdfShading
         Domain = Array.AsReadOnly(domain);
         Coords = Array.AsReadOnly(coords);
     }
+
+    /// <summary>
+    /// True once an evaluation of the shading's Type 4 function ran past <see cref="PdfLimits.MaxType4Operations"/> and was stopped, so the
+    /// colours it returned for that call are not reliable (ISO 32000-2 7.10.5). It stays true for the life of the object and is safe to read
+    /// from any thread; a device checks it after drawing. The first overrun is also recorded as a warning in the document's diagnostics.
+    /// Other function types never set it.
+    /// </summary>
+    public bool FunctionLimitExceeded => Volatile.Read(ref _limitHit) != 0;
 
     /// <summary>The shading dictionary (the stream's dictionary for types 4 to 7).</summary>
     public PdfDictionary Dictionary { get; }
@@ -156,12 +170,25 @@ public sealed class PdfShading
         if (_function is { } f)
         {
             Span<double> comps = stackalloc double[MaxComponents];
-            f.Evaluate(parameters, comps[..f.OutputCount]);
+            if ((f.Evaluate(parameters, comps[..f.OutputCount]) & FunctionStatus.OperationLimit) != 0)
+            {
+                NoteLimit();
+            }
             ColorSpace.ToFinal(comps[..n], color);
         }
         else
         {
             ColorSpace.ToFinal(parameters, color);
+        }
+    }
+
+    private void NoteLimit()
+    {
+        if (Interlocked.Exchange(ref _limitHit, 1) == 0)
+        {
+            _doc?.ReportWarning(
+                "A shading function ran past the limit of " + _doc.Limits.MaxType4Operations + " operations and was stopped; its colours are not reliable.",
+                _objNum, -1);
         }
     }
 
@@ -451,7 +478,7 @@ public sealed class PdfShading
                 }
 
                 problem = null;
-                return new PdfShading(d, 1, cs, fn, dom, noNumbers, noExtend, m, background, bbox, antiAlias, null);
+                return new PdfShading(d, 1, cs, fn, dom, noNumbers, noExtend, m, background, bbox, antiAlias, null, doc, obj.Reference?.Number ?? -1);
             }
 
             case 2 or 3:
@@ -485,7 +512,7 @@ public sealed class PdfShading
                 }
 
                 problem = null;
-                return new PdfShading(d, type, cs, fn, dom, coords, ext, PdfMatrix.Identity, background, bbox, antiAlias, null);
+                return new PdfShading(d, type, cs, fn, dom, coords, ext, PdfMatrix.Identity, background, bbox, antiAlias, null, doc, obj.Reference?.Number ?? -1);
             }
 
             default:
@@ -498,7 +525,7 @@ public sealed class PdfShading
                     return null;
                 }
 
-                return new PdfShading(d, type, cs, fn, noNumbers, noNumbers, noExtend, PdfMatrix.Identity, background, bbox, antiAlias, mesh);
+                return new PdfShading(d, type, cs, fn, noNumbers, noNumbers, noExtend, PdfMatrix.Identity, background, bbox, antiAlias, mesh, doc, obj.Reference?.Number ?? -1);
             }
         }
     }

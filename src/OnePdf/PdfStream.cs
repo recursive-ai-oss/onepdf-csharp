@@ -209,7 +209,7 @@ public sealed class PdfStream : PdfObject
         FilterParameters?[] parameters = FilterParametersReader.ForChain(Dictionary.Get("DecodeParms"), filters);
 
         PdfLimits lim = doc.Limits;
-        var limits = new DecodeLimits(Math.Min(lim.MaxDecodedStreamBytes, Array.MaxLength), lim.MaxExpansionRatio, lim.ExpansionCheckThreshold, DiscardOnLimit: true);
+        var limits = new DecodeLimits(Math.Min(lim.MaxDecodedStreamBytes, Array.MaxLength), lim.MaxExpansionRatio, lim.ExpansionCheckThreshold, DiscardOnLimit: true, MaxFilters: lim.MaxFilterChainLength);
         if (filters.Contains("Crypt"))
         {
             // The Crypt filter only names the decryption that was just applied; it is not part of the decode chain.
@@ -266,7 +266,7 @@ public sealed class PdfStream : PdfObject
 
         FilterParameters?[] parameters = FilterParametersReader.ForChain(Dictionary.Get("DecodeParms"), all);
         PdfLimits lim = _resolver.Doc.Limits;
-        var limits = new DecodeLimits(Math.Min(lim.MaxDecodedStreamBytes, Array.MaxLength), lim.MaxExpansionRatio, lim.ExpansionCheckThreshold, DiscardOnLimit: true);
+        var limits = new DecodeLimits(Math.Min(lim.MaxDecodedStreamBytes, Array.MaxLength), lim.MaxExpansionRatio, lim.ExpansionCheckThreshold, DiscardOnLimit: true, MaxFilters: lim.MaxFilterChainLength);
         FilterResult r = StreamFilters.DecodeChain([.. all.Take(count)], parameters[..count], stored, limits, 0, ct);
         const FilterIssues Lossy = FilterIssues.Truncated | FilterIssues.DataError | FilterIssues.LimitExceeded | FilterIssues.BadParameters | FilterIssues.UnsupportedFilter;
         return (r.Issues & Lossy) != 0 ? null : r.Data;

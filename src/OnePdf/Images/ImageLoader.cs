@@ -172,7 +172,7 @@ internal static class ImageLoader
         FilterParameters?[] fp = FilterParametersReader.ForChain(parms, names);
 
         PdfLimits lim = doc.Limits;
-        var limits = new DecodeLimits(Math.Min(lim.MaxDecodedStreamBytes, Array.MaxLength), lim.MaxExpansionRatio, lim.ExpansionCheckThreshold);
+        var limits = new DecodeLimits(Math.Min(lim.MaxDecodedStreamBytes, Array.MaxLength), lim.MaxExpansionRatio, lim.ExpansionCheckThreshold, MaxFilters: lim.MaxFilterChainLength);
         FilterResult r = StreamFilters.DecodeChain(names, fp, data, limits, ct);
         if ((r.Issues & FilterIssues.LimitExceeded) != 0)
         {

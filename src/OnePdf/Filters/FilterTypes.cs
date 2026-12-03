@@ -46,13 +46,14 @@ internal sealed record FilterParameters(
 /// <param name="RatioAppliesAfterBytes">Output up to this size is never rejected by the ratio, so small streams of repetitive data pass.</param>
 /// <param name="DiscardOnLimit">When a stage breaches the limit, return no data instead of the part produced within the bound.
 /// For callers that raise an error and never look at it: it saves copying up to the whole cap just to throw it away.</param>
-internal readonly record struct DecodeLimits(long MaxDecodedBytes, double MaxExpansionRatio, long RatioAppliesAfterBytes, bool DiscardOnLimit = false)
+/// <param name="MaxFilters">Most filters a chain may have; a longer chain is rejected as a limit breach before any stage runs.</param>
+internal readonly record struct DecodeLimits(long MaxDecodedBytes, double MaxExpansionRatio, long RatioAppliesAfterBytes, bool DiscardOnLimit = false, int MaxFilters = 32)
 {
     /// <summary>256 MiB per stage, ratio 1100 once past 16 MiB of output.</summary>
     public static DecodeLimits Default { get; } = new(256L << 20, 1100, 16L << 20);
 
     /// <summary>No limits other than the maximum array size.</summary>
-    public static DecodeLimits Unrestricted { get; } = new(long.MaxValue, 0, 0);
+    public static DecodeLimits Unrestricted { get; } = new(long.MaxValue, 0, 0, MaxFilters: 0);
 }
 
 /// <summary>Things that went wrong, or were repaired, while decoding. Several can be set at once.</summary>
