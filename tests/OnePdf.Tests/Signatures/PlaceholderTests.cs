@@ -110,7 +110,8 @@ public class PlaceholderTests : IDisposable
         Assert.Throws<ArgumentException>(() => PdfSignatureHole.Fill(ms, p.HoleStart, p.HoleEnd + 1000, [1]));
         Assert.Throws<ArgumentException>(() => PdfSignatureHole.Fill(ms, -1, p.HoleEnd, [1]));
         Assert.Throws<ArgumentException>(() => PdfSignatureHole.Fill(ms, p.HoleStart, p.HoleEnd, []));
-        Assert.Throws<ArgumentException>(() => PdfSignatureHole.Fill(ms, p.HoleStart, p.HoleEnd - 1, [1]));
+        // An odd-sized span cannot be a hole this library wrote, so it is a wrong offset, not a bad argument.
+        Assert.Equal(PdfSigningError.BadHole, Assert.Throws<PdfSigningException>(() => PdfSignatureHole.Fill(ms, p.HoleStart, p.HoleEnd - 1, [1])).Reason);
         Assert.Equal(PdfSigningError.BadHole, Assert.Throws<PdfSigningException>(() => PdfSignatureHole.Fill(ms, p.HoleStart + 2, p.HoleEnd - 2, [1])).Reason);
         Assert.Equal(PdfSigningError.BadHole, Assert.Throws<PdfSigningException>(() => PdfSignatureHole.Fill(ms, 0, 10, [1])).Reason);
         Assert.True(before.AsSpan().SequenceEqual(ms.ToArray()));

@@ -25,7 +25,7 @@ reached only through callbacks you supply). Verification is on demand; opening a
 ### What is checked
 
 Each check has its own result; `IsValid` is true only when the byte range is valid, the digest matches, the signature verifies, the chain is
-`Trusted` at the validation time, any time-stamp is valid, revocation is not `Revoked`, and no disallowed change follows. A weak algorithm and
+`Trusted` at the validation time, any time-stamp is valid (its imprint and signature check out and its authority chain is `Trusted` at the token's time), revocation is not `Revoked`, and no disallowed change follows. A weak algorithm and
 unchecked revocation are warnings, not failures.
 
 | Result | Meaning |

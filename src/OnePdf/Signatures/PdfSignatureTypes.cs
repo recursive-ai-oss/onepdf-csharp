@@ -253,8 +253,11 @@ public sealed class PdfTimestampResult
     /// <summary>The authority's certificate, if found.</summary>
     public X509Certificate2? Certificate { get; internal set; }
 
-    /// <summary>True when the imprint and signature are valid. The authority's trust is in <see cref="Chain"/>.</summary>
-    public bool IsValid => Imprint == PdfCheckStatus.Valid && Signature == PdfCheckStatus.Valid;
+    /// <summary>
+    /// True when the imprint and signature are valid and the authority's certificate chain is <see cref="PdfChainStatus.Trusted"/> at <see cref="Time"/>
+    /// (RFC 3161 2.3 and RFC 5280 6): a token from an authority the caller does not trust proves nothing about when the data existed.
+    /// </summary>
+    public bool IsValid => Imprint == PdfCheckStatus.Valid && Signature == PdfCheckStatus.Valid && Chain == PdfChainStatus.Trusted;
 
     /// <summary>Problems and notes about the token.</summary>
     public IReadOnlyList<string> Warnings { get; internal set; } = [];

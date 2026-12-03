@@ -215,7 +215,7 @@ internal static class SignedPdf
     }
 
     /// <summary>A document time-stamp in an incremental update (object 12, in a field "TS" object 13 added to the page).</summary>
-    public static byte[] AppendDocumentTimestamp(byte[] file, DateTimeOffset time, IReadOnlyDictionary<int, string>? extra = null)
+    public static byte[] AppendDocumentTimestamp(byte[] file, DateTimeOffset time, IReadOnlyDictionary<int, string>? extra = null, X509Certificate2? tsa = null)
     {
         var objs = new Dictionary<int, string>
         {
@@ -228,7 +228,7 @@ internal static class SignedPdf
             objs[n] = body;
         }
 
-        return Sign(Append(file, objs, Math.Max(14, objs.Keys.Max() + 1)), digest => CmsKit.Timestamp(digest(HashAlgorithmName.SHA256), HashAlgorithmName.SHA256, time));
+        return Sign(Append(file, objs, Math.Max(14, objs.Keys.Max() + 1)), digest => CmsKit.Timestamp(digest(HashAlgorithmName.SHA256), HashAlgorithmName.SHA256, time, tsa));
     }
 
     /// <summary>An update that is only a cross-reference section: it points object numbers at offsets that already hold a definition.</summary>
