@@ -4,6 +4,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **Security: signature verification.** A signature whose RFC 3161 time-stamp came from an authority the caller does not trust was reported valid (`PdfSignatureVerification.IsValid` true, `PdfTimestampResult.IsValid` true) whenever the signer's own chain was trusted; only `Timestamp.Chain` said `UntrustedRoot`. `PdfTimestampResult.IsValid` now also requires the authority's chain to be `Trusted` at the time-stamp's time, so `IsValid` is false for signatures and document time-stamps with an untrusted, expired, not-yet-valid, incomplete or revoked authority chain, and an untrusted time is no longer used as the validation time. Versions 1.4.0 to 1.25.2 are affected; if you relied on `IsValid` for signed files that carry time-stamps, verify them again. A time-stamp authority's certificate must be valid at the time in its token, and its root must be in `TrustAnchors`.
+- `PdfSignatureVerification.SignerCertificate` returned a certificate that was disposed when verification ended (`GetNameInfo` threw `NullReferenceException`, `RawData` threw `CryptographicException`). It is now an independent, usable copy.
+- An indirect `/ByteRange` that cannot be resolved is reported as `Malformed` (ISO 32000-2 12.8.1 requires a direct array), not `Missing`.
+- `PdfSignatureHole.Fill` with offsets whose span is not a possible hole (an odd number of hex digits) throws `PdfSigningException` with `PdfSigningError.BadHole`, like other offsets that do not hold an empty hole, instead of `ArgumentException`.
+
 ## [1.25.2] - 2026-12-03
 
 ### Fixed

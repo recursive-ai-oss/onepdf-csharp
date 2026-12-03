@@ -177,7 +177,8 @@ internal static class SignatureVerifier
     {
         v.Integrity = o.Integrity;
         v.SignatureCheck = o.Signature;
-        v.SignerCertificate = o.Cert;
+        // The pool disposes its certificates when verification ends, so the caller gets an independent copy.
+        v.SignerCertificate = o.Cert is null ? null : X509CertificateLoader.LoadCertificate(o.CertDer);
         v.DigestAlgorithm = o.DigestName;
         v.SignatureAlgorithm = o.SigName;
         v.UsesWeakAlgorithm |= o.Weak;

@@ -35,15 +35,15 @@ internal sealed class ByteRangeInfo
     private void Run(PdfSignature sig)
     {
         PdfDocument doc = sig.Document;
-        if (sig.ByteRange is null || sig.RawContents.IsEmpty)
-        {
-            Fail(PdfByteRangeStatus.Missing, sig.ByteRange is null ? "The signature has no usable /ByteRange." : "The signature has no /Contents.");
-            return;
-        }
-
         if (sig.IndirectValues)
         {
             Fail(PdfByteRangeStatus.Malformed, "/Contents or /ByteRange is an indirect object; ISO 32000-2 12.8.1 requires direct values, so the signature is not trusted.");
+            return;
+        }
+
+        if (sig.ByteRange is null || sig.RawContents.IsEmpty)
+        {
+            Fail(PdfByteRangeStatus.Missing, sig.ByteRange is null ? "The signature has no usable /ByteRange." : "The signature has no /Contents.");
             return;
         }
 
