@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.25.3] - 2026-12-03
+
 ### Added
 
 - `PdfLimits.MaxDrawCallsPerPage` (default 2^21) and `PdfLimits.MaxGlyphsPerPage` (default 2^19). They bound what one page can make the interpreter hand to a device and what text extraction keeps, whatever the content does. `PdfLimits.Unrestricted` lifts both. No page in about 14,000 sample files reaches either.
@@ -516,6 +518,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.25.3]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.25.3
 [1.25.2]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.25.2
 [1.25.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.25.1
 [1.25.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.25.0
