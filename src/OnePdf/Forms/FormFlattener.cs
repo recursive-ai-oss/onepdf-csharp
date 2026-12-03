@@ -252,6 +252,8 @@ internal static class FormFlattener
         }
 
         doc.ResetEditViews();
+        // True whenever the catalog has no /AcroForm now, also when it never had one.
+        result.FormRemoved = !doc.Catalog.ContainsKey("AcroForm");
         return result;
     }
 

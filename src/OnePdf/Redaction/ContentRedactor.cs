@@ -47,14 +47,36 @@ internal sealed class OutBuf(long limit)
         _b[_n++] = b;
     }
 
+    /// <summary>
+    /// Adds generated tokens. When the output so far ends inside a token and the new text starts one, a space goes between them
+    /// (ISO 32000-2 7.2.3: tokens are separated by white space; `Td` followed by `T*` would read as one unknown operator).
+    /// </summary>
     public void Add(string ascii)
     {
+        if (ascii.Length > 0)
+        {
+            SeparateFrom(ascii[0]);
+        }
+
         Grow(ascii.Length);
         foreach (char c in ascii)
         {
             _b[_n++] = (byte)c;
         }
     }
+
+    /// <summary>Adds one space when the last byte written is a regular character and <paramref name="next"/> would continue it.</summary>
+    public void SeparateFrom(int next)
+    {
+        if (_n > 0 && IsRegular(_b[_n - 1]) && IsRegular(next))
+        {
+            Add((byte)' ');
+        }
+    }
+
+    // Regular characters of ISO 32000-2 7.2.3: neither white space nor a delimiter. A slash starts a name by itself, so `1/Name` needs no space.
+    private static bool IsRegular(int b) =>
+        b is not (0 or 9 or 10 or 12 or 13 or 32 or '(' or ')' or '<' or '>' or '[' or ']' or '{' or '}' or '/' or '%');
 
     public void Replace(int start, int end, ReadOnlySpan<byte> with)
     {
@@ -414,6 +436,16 @@ internal sealed class ContentRedactor : PdfDevice, IContentTap
 
     public void CannotVerify(string reason) => _failReason ??= reason;
 
+    // A form or appearance stream whose data is cut short or invalid decodes to less than the file holds; rewriting it would drop the
+    // rest, so the page cannot be redacted safely (the document's own wording: an undecodable stream stops the call).
+    public void StreamOrigin(PdfStream form)
+    {
+        if (form.FindUnreadableReason(_ct) is { } why)
+        {
+            CannotVerify("a form XObject or appearance stream cannot be read completely: " + why);
+        }
+    }
+
     // ---- the contexts (one per content stream the interpreter runs) ----
 
     private sealed class McEntry
@@ -571,6 +603,12 @@ internal sealed class ContentRedactor : PdfDevice, IContentTap
     private static void CopyClean(Ctx ctx, int from, int to, bool raw)
     {
         ReadOnlySpan<byte> s = ctx.Data.Span[from..to];
+        if (!raw && s.Length > 0)
+        {
+            // Pieces skipped between two copies (a dropped operator) must not leave neighbours glued together.
+            ctx.Out.SeparateFrom(s[0]);
+        }
+
         if (raw || s.IndexOf((byte)'%') < 0)
         {
             ctx.Out.Add(s);

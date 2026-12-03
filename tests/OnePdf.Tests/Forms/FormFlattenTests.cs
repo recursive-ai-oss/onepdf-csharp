@@ -71,6 +71,16 @@ public class FormFlattenTests
     private static int WidgetCount(PdfDocument doc) =>
         Enumerable.Range(0, doc.Pages.Count).Sum(i => doc.Pages[i].Annotations.Count(static a => a.Subtype == "Widget"));
 
+    [Fact]
+    public void ADocumentWithoutAFormReportsTheFormAsRemoved()
+    {
+        using PdfDocument doc = Open(TestPdf.Build("BT /F1 12 Tf 20 100 Td (plain) Tj ET"));
+        Assert.Null(doc.Catalog.Get("AcroForm"));
+        PdfFlattenResult r = doc.Flatten();
+        Assert.Equal(0, r.Removed);
+        Assert.True(r.FormRemoved);
+    }
+
     [Theory]
     [MemberData(nameof(FormTestSupport.FormFiles), MemberType = typeof(FormTestSupport))]
     public void FlattenedFormsDrawTheSameAsTheOriginal(string file)
