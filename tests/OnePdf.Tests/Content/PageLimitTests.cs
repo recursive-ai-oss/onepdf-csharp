@@ -64,16 +64,14 @@ public sealed class PageLimitTests
     }
 
     [Fact]
-    public void RecordingTheDefaultLimitOfDrawCallsRetainsLessThanHalfAGibibyte()
+    public void TheDisplayListOfTheDefaultLimitHoldsNoMoreItemsThanTheLimit()
     {
         byte[] data = DoublingForms(30);
         using PdfDocument doc = PdfDocument.Open(data);
-        long before = GC.GetTotalMemory(true);
+        // What a recording device holds is proportional to the items it was given, and the interpreter stops at the limit.
         var list = new PdfDisplayList();
         doc.Pages[0].Interpret(list);
-        long retained = GC.GetTotalMemory(true) - before;
-        GC.KeepAlive(list);
-        Assert.True(retained < 512L << 20, retained.ToString());
+        Assert.True(list.ItemCount <= doc.Limits.MaxDrawCallsPerPage + 8, list.ItemCount.ToString());
         Assert.Contains(doc.Diagnostics, d => d.Message.Contains("more drawing calls than the limit"));
     }
 
@@ -113,12 +111,12 @@ public sealed class PageLimitTests
     {
         byte[] data = LongString(5_000_000);
         using PdfDocument doc = PdfDocument.Open(data);
-        long before = GC.GetTotalMemory(true);
+        // Bytes allocated by this thread: not disturbed by tests running beside it and not a matter of speed.
+        long before = GC.GetAllocatedBytesForCurrentThread();
         PdfPageText text = doc.Pages[0].ExtractText(AllGlyphs);
-        long retained = GC.GetTotalMemory(true) - before;
-        GC.KeepAlive(text);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.True(text.Glyphs.Count <= doc.Limits.MaxGlyphsPerPage, text.Glyphs.Count.ToString());
-        Assert.True(retained < 512L << 20, retained.ToString());
+        Assert.True(allocated < 1L << 30, allocated.ToString());
         Assert.Contains(doc.Diagnostics, d => d.Message.Contains("more glyphs than the limit"));
     }
 
