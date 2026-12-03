@@ -92,6 +92,10 @@ Hidden text layers (render mode 3, or content in a hidden optional content group
 - A form XObject used from several places is edited once, and only when every use agrees; otherwise its runs are reported as kept. Patterns and operators without a stream of their own are reported, not edited.
 - What changes for readers: the extracted text loses exactly the `NotdefText` of the removed runs (a gap reads as a space). The rendering of invisible text is unchanged.
 
+## Encryption
+
+A PDF/UA-1 save can set new encryption if the permissions keep accessibility extraction. With AES-256 the file is written as PDF 1.7 (ISO 14289-1 6.1 needs a `%PDF-1.n` header) and the catalog carries `/Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 8 >> >>`, the Adobe extension that defines AES-256 (revision 6) for 1.7 readers. PDF/UA-2 stays PDF 2.0. PDF/A files cannot be encrypted.
+
 ## PDF/UA-2
 
 PDF/UA-2 (ISO 14289-2) is built on PDF 2.0. Choose it with `PdfUAOptions.Part`:

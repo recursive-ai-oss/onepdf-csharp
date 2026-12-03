@@ -120,7 +120,16 @@ internal static class PdfUAProcessor
                 throw new PdfUAException(failures);
             }
 
-            result = new PdfSaveOptions { MinimumVersion = options.MinimumVersion, ExactVersion = part2 ? "2.0" : null };
+            string? exact = part2 ? "2.0" : null;
+            if (!part2 && options.Encryption == PdfEncryptionAction.Set && options.NewEncryption is { Cipher: PdfCipher.Aes256 })
+            {
+                // ISO 14289-1 6.1 (via ISO 32000-1 7.5.2) wants a %PDF-1.n header, but AES-256 output is otherwise stamped PDF 2.0. The file is
+                // written as 1.7 and declares the Adobe extension that defines AES-256 (revision 6) for 1.7 readers.
+                exact = "1.7";
+                DeclareAdobeAes256(doc);
+            }
+
+            result = new PdfSaveOptions { MinimumVersion = options.MinimumVersion, ExactVersion = exact };
         }
 
         return new PdfSaveOptions
@@ -136,5 +145,27 @@ internal static class PdfUAProcessor
             PdfA = pa,
             PdfUA = ua,
         };
+    }
+
+    // Adobe Extension Level 8 (ISO 32000-1 extension, "AES-256 R6"): /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 8 >> >> in the catalog.
+    private static void DeclareAdobeAes256(PdfDocument doc)
+    {
+        PdfDictionary catalog = doc.Catalog;
+        PdfDictionary? extensions = catalog.GetDictionary("Extensions");
+        if (extensions is null)
+        {
+            catalog.SetEntry("Extensions", new PdfDictionary());
+            extensions = catalog.GetDictionary("Extensions")!;
+        }
+
+        if (extensions.GetDictionary("ADBE") is { } existing && existing.GetInt("ExtensionLevel") >= 8)
+        {
+            return;
+        }
+
+        var adbe = new PdfDictionary();
+        adbe.SetEntry("BaseVersion", new PdfName("1.7"));
+        adbe.SetEntry("ExtensionLevel", new PdfInteger(8));
+        extensions.SetEntry("ADBE", adbe);
     }
 }
