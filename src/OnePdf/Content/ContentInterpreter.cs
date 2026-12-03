@@ -54,6 +54,8 @@ internal sealed partial class ContentInterpreter
     private PdfDictionary? _res;
     private int _nOps;
     private long _opCount;
+    private long _drawCount;
+    private long _glyphCount;
     private int _skippedSaves;
     private int _qBase;
     private int _mcBase;
@@ -105,6 +107,8 @@ internal sealed partial class ContentInterpreter
         _page = parent._page;
         _formDepth = parent._formDepth + 1;
         _opCount = parent._opCount;
+        _drawCount = parent._drawCount;
+        _glyphCount = parent._glyphCount;
     }
 
     /// <summary>
@@ -354,6 +358,46 @@ internal sealed partial class ContentInterpreter
         }
 
         _nOps = 0;
+    }
+
+    /// <summary>
+    /// Counts one call to the device against <see cref="PdfLimits.MaxDrawCallsPerPage"/>. Past the limit the page stops cleanly
+    /// with an error diagnostic and the call is not made, so what a recording device holds is bounded by construction.
+    /// </summary>
+    private bool SpendDraw()
+    {
+        if (_stopped)
+        {
+            return false;
+        }
+
+        if (++_drawCount > _limits.MaxDrawCallsPerPage)
+        {
+            Report(PdfSeverity.Error, "The page makes more drawing calls than the limit allows; interpretation stopped.");
+            _tap?.CannotVerify("the page makes more drawing calls than the limit allows");
+            _stopped = true;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Counts one glyph against <see cref="PdfLimits.MaxGlyphsPerPage"/> before they are built.</summary>
+    private bool SpendGlyph()
+    {
+        if (_stopped)
+        {
+            return false;
+        }
+
+        if (++_glyphCount > _limits.MaxGlyphsPerPage)
+        {
+            Report(PdfSeverity.Error, "The page shows more glyphs than the limit allows; interpretation stopped.");
+            _tap?.CannotVerify("the page shows more glyphs than the limit allows");
+            return false;
+        }
+
+        return true;
     }
 
     private bool Nums(int count)
@@ -847,7 +891,7 @@ internal sealed partial class ContentInterpreter
         if (!_path.IsEmpty)
         {
             PdfPath p = _path.View();
-            if (_hidden == 0)
+            if (_hidden == 0 && (fill || stroke) && SpendDraw())
             {
                 if (fill && stroke)
                 {
@@ -868,7 +912,7 @@ internal sealed partial class ContentInterpreter
                 }
             }
 
-            if (_pendingClip)
+            if (_pendingClip && SpendDraw())
             {
                 PdfGraphicsState s = Snapshot();
                 _device.PushClip(in p, _clipEvenOdd, in s);

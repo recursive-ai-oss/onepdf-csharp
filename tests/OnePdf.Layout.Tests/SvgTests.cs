@@ -243,11 +243,41 @@ public class SvgTests
         }
 
         chain.Append("</defs><use href='#c40'/></svg>");
-        (_, List<string> notes) = (Array.Empty<byte>(), new List<string>());
-        // A chain deeper than the limit is not followed, and not a crash.
-        LayoutDocument l = Doc(SvgImage.Parse(chain.ToString(), new SvgLimits { MaxReferenceDepth = 8 }));
-        Support.Save(l);
-        Assert.NotNull(notes);
+        // A chain deeper than the limit fails the document, as the limits section of layout-svg.md says.
+        ExpectLimit(chain.ToString(), new SvgLimits { MaxReferenceDepth = 8 });
+    }
+
+    [Fact]
+    public void ReferenceChainsWithinTheLimitAreDrawnAndDeeperOnesFail()
+    {
+        static string Chain(int links)
+        {
+            var sb = new StringBuilder(Header + "<defs><rect id='u0' width='1' height='1'/>");
+            for (int i = 1; i <= links; i++)
+            {
+                sb.Append("<g id='u").Append(i).Append("'><use href='#u").Append(i - 1).Append("'/></g>");
+            }
+
+            return sb.Append("</defs><use href='#u").Append(links).Append("'/></svg>").ToString();
+        }
+
+        var limits = new SvgLimits { MaxReferenceDepth = 6 };
+        Render(Chain(3), limits);
+        ExpectLimit(Chain(8), limits);
+    }
+
+    [Fact]
+    public void NestedLayersWithinTheLimitAreDrawnAndDeeperOnesFail()
+    {
+        static string Layers(int depth) =>
+            Header + string.Concat(Enumerable.Repeat("<g opacity='0.5'>", depth)) + "<rect width='1' height='1'/>"
+            + string.Concat(Enumerable.Repeat("</g>", depth)) + "</svg>";
+
+        var limits = new SvgLimits { MaxLayerDepth = 6 };
+        Render(Layers(4), limits);
+        Render(Layers(6), limits);
+        ExpectLimit(Layers(8), limits);
+        ExpectLimit(Layers(40), new SvgLimits());
     }
 
     [Fact]
@@ -260,16 +290,10 @@ public class SvgTests
         }
 
         sb.Append("</defs><g mask='url(#m)'><use href='#b22'/></g></svg>");
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        try
-        {
-            Render(sb.ToString(), new SvgLimits { MaxReferenceDepth = 64 });
-        }
-        catch (PdfLimitException)
-        {
-        }
-
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), watch.Elapsed.ToString());
+        // The bound is on work, not on time: the measuring walk counts element visits against the instance limit, so a
+        // fan-out of 2^22 visits stops after MaxInstances of them and fails with a limit error.
+        var ex = Assert.ThrowsAny<Exception>(() => Render(sb.ToString(), new SvgLimits { MaxReferenceDepth = 64, MaxInstances = 20_000 }));
+        ex.ShouldBe<PdfLimitException>();
     }
 
     [Fact]

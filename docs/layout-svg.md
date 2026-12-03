@@ -51,7 +51,7 @@ Scripts, SMIL animation, event attributes, `foreignObject`, external references 
 
 ## Limits
 
-`SvgLimits` (all checked before the work they guard; a document over one fails with `PdfLimitException`): document bytes (32 MiB), elements (500,000), depth (256), attributes per element, names, namespace bindings, instantiated elements through `use` (500,000), `use` chain depth (32), layer depth (32), path segments (4,000,000), CSS bytes, rules and matching steps, data-URI image bytes (16 MiB each, 64 MiB together), text characters (1,000,000, counted again for each `use` copy). Element visits for bounding boxes share the instance bound. Gradient stops are capped at 250 and tiles at 4096 per shape. The `svg` fuzz target (`fuzz/`) runs the whole path.
+`SvgLimits` (all checked before the work they guard; a document over one fails with `PdfLimitException`): document bytes (32 MiB), elements (500,000), depth (256), attributes per element, names, namespace bindings, instantiated elements through `use` (500,000), `use` chain depth (32; a chain deeper than the limit fails the document), layer depth (32; groups with opacity, a mask or a blend mode nested deeper fail it), path segments (4,000,000), CSS bytes, rules and matching steps, data-URI image bytes (16 MiB each, 64 MiB together), text characters (1,000,000, counted again for each `use` copy). Element visits for bounding boxes share the instance bound. Gradient stops are capped at 250 and tiles at 4096 per shape. The `svg` fuzz target (`fuzz/`) runs the whole path.
 
 ## Checked against
 
