@@ -249,7 +249,6 @@ internal static class PlainText
 
         double pitch = nd > 0 ? TextLayout.Median(sizes.AsSpan(0, nd)) : 0;
         StringBuilder row = new();
-        StringBuilder ws = new();
         bool first = true;
         for (int oi = 0; oi < lineCount; oi++)
         {
@@ -260,15 +259,14 @@ internal static class PlainText
 
             while (TextLayout.NextWord(items, ids, ref p, end, spaceGlyphs, out int wStart, out int wLen))
             {
-                ws.Clear();
                 double x0 = double.MaxValue;
                 for (int q = wStart; q < wStart + wLen; q++)
                 {
-                    ws.Append(g[items[ids[q]].G].Text);
                     x0 = Math.Min(x0, items[ids[q]].X0);
                 }
 
-                string text = LogicalWord(ws.ToString());
+                // A glyph standing for several right-to-left letters (lam-alef) holds them in logical order; the page order is visual.
+                string text = LogicalWord(TextLayout.VisualWordText(g, items, ids, wStart, wLen));
                 if (stripBidi)
                 {
                     text = BidiControls.Strip(text);
