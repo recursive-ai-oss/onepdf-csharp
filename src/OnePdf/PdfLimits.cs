@@ -19,6 +19,8 @@ public sealed record PdfLimits
         MaxObjects = int.MaxValue,
         MaxOperatorsPerPage = long.MaxValue,
         MaxType4Operations = long.MaxValue,
+        MaxDrawCallsPerPage = long.MaxValue,
+        MaxGlyphsPerPage = long.MaxValue,
         MaxImagePixels = long.MaxValue,
         MaxMetadataBytes = int.MaxValue,
         MaxAppearanceText = 1 << 24,
@@ -51,6 +53,19 @@ public sealed record PdfLimits
 
     /// <summary>Most content operators on one page. Default 2^24.</summary>
     public long MaxOperatorsPerPage { get; init; } = 1L << 24;
+
+    /// <summary>
+    /// Most calls the interpreter makes to the device on one page (paths, clips, glyph runs, images, shadings and groups, with forms
+    /// and annotations included). Past it the page stops with an error diagnostic. Nested forms can draw one small shape
+    /// millions of times within <see cref="MaxOperatorsPerPage"/>; this is what keeps a recording device small. Default 2^21.
+    /// </summary>
+    public long MaxDrawCallsPerPage { get; init; } = 1L << 21;
+
+    /// <summary>
+    /// Most glyphs shown on one page (forms and annotations included), counted before each glyph is built. Past it the page stops
+    /// with an error diagnostic and the text shown so far is kept, so one huge string cannot exhaust memory. Default 2^19.
+    /// </summary>
+    public long MaxGlyphsPerPage { get; init; } = 1L << 19;
 
     /// <summary>Most operations in one evaluation of a Type 4 function. Default 100,000.</summary>
     public long MaxType4Operations { get; init; } = 100_000;

@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using OnePdf.Functions;
 
 namespace OnePdf;
@@ -21,13 +22,33 @@ internal sealed class FunctionTint : IColorTransform
 {
     private readonly PdfFunction _function;
 
-    private FunctionTint(PdfFunction function) => _function = function;
+    private readonly PdfDocument _doc;
+    private readonly int _objNum;
+    private int _limitReported;
+
+    private FunctionTint(PdfFunction function, PdfDocument doc, int objNum)
+    {
+        _function = function;
+        _doc = doc;
+        _objNum = objNum;
+    }
 
     public int InputCount => _function.InputCount;
 
     public int OutputCount => _function.OutputCount;
 
-    public void Evaluate(ReadOnlySpan<double> input, Span<double> output) => _function.Evaluate(input, output);
+    public void Evaluate(ReadOnlySpan<double> input, Span<double> output)
+    {
+        // A Type 4 program that runs past PdfLimits.MaxType4Operations is stopped and the colour comes from whatever it left.
+        // That is a limit hit, so it is recorded (once per transform); strict documents turn the diagnostic into an error.
+        if ((_function.Evaluate(input, output) & FunctionStatus.OperationLimit) != 0
+            && Interlocked.Exchange(ref _limitReported, 1) == 0)
+        {
+            _doc.ReportWarning(
+                "A tint transform ran past the limit of " + _doc.Limits.MaxType4Operations + " operations and was stopped; its colours are not reliable.",
+                _objNum, -1);
+        }
+    }
 
     /// <summary>
     /// Builds the transform from the colour space's function object. Returns null with a diagnostic when the function is
@@ -65,6 +86,6 @@ internal sealed class FunctionTint : IColorTransform
             return null;
         }
 
-        return new FunctionTint(f);
+        return new FunctionTint(f, doc, objNum);
     }
 }

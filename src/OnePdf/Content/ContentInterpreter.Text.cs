@@ -344,6 +344,18 @@ internal sealed partial class ContentInterpreter
         int pos = 0;
         while (pos < s.Length)
         {
+            if (!SpendGlyph())
+            {
+                // Over the glyph limit: show what was built so far, so the text before the limit is kept.
+                if (count > 0)
+                {
+                    FlushRun(str.Slice(chunkStart, pos - chunkStart), count, x, y, vertical, fi);
+                }
+
+                _stopped = true;
+                return;
+            }
+
             int next = font.Next(s, pos, out FontGlyph? g);
             if (g is null || next <= pos)
             {
@@ -417,7 +429,7 @@ internal sealed partial class ContentInterpreter
             _textClipPending = true;
         }
 
-        if (_hidden == 0)
+        if (_hidden == 0 && SpendDraw())
         {
             var run = new PdfGlyphRun(
                 fi.Name, fi.Dictionary, _g.FontSize, (PdfTextRenderMode)_g.RenderMode,

@@ -34,6 +34,7 @@ internal sealed partial class SvgPainter
     private readonly CancellationToken _ct;
     private readonly HashSet<SvgElement> _active = [];
     private long _textTotal;
+    private int _layerDepth;
     private long _boundsWork;
     private readonly HashSet<string> _noted = new(StringComparer.Ordinal);
     private readonly List<string> _notes = [];
@@ -545,10 +546,16 @@ internal sealed partial class SvgPainter
                 return;
             }
 
+            if (_layerDepth >= _lim.MaxLayerDepth)
+            {
+                throw new PdfLimitException($"The SVG nests isolated layers (groups with opacity, a mask or a blend mode) more than {_lim.MaxLayerDepth} deep.");
+            }
+
             PdfFormContentBuilder fb = _host.BeginForm(new PdfRectangle(-Huge, -Huge, Huge, Huge));
             PdfFormXObject form;
             PdfContentBuilder outer = _b;
             int outerSaved = _saved;
+            _layerDepth++;
             try
             {
                 fb.SetTransparencyGroup(true, false);
@@ -563,6 +570,7 @@ internal sealed partial class SvgPainter
             }
             finally
             {
+                _layerDepth--;
                 _b = outer;
                 _saved = outerSaved;
                 fb.Dispose();
@@ -767,8 +775,7 @@ internal sealed partial class SvgPainter
 
         if (_active.Count >= _lim.MaxReferenceDepth)
         {
-            Note("use references are chained more than " + _lim.MaxReferenceDepth + " deep; the rest is left out.");
-            return;
+            throw new PdfLimitException($"The SVG chains use references more than {_lim.MaxReferenceDepth} deep.");
         }
 
         if (!_active.Add(target))
