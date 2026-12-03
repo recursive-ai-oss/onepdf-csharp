@@ -122,7 +122,7 @@ internal sealed class TestPki
         using var ec384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
         Ec384Signer = Leaf("CN=Ed Three-Eighty-Four, O=Test", ec384, Intermediate, Now.AddYears(-1), Now.AddYears(5), Usage.Sign);
         using var tsaKey = RSA.Create(2048);
-        Tsa = Leaf("CN=Test TSA", tsaKey, Intermediate, Now.AddYears(-1), Now.AddYears(5), Usage.Timestamp);
+        Tsa = Leaf("CN=Test TSA", tsaKey, Intermediate, Now.AddYears(-5), Now.AddYears(5), Usage.Timestamp);
         using var oldKey = RSA.Create(2048);
         ExpiredSigner = Leaf("CN=Old Olaf", oldKey, Intermediate, Now.AddYears(-4), Now.AddYears(-2), Usage.Sign);
         using var otherKey = RSA.Create(2048);
@@ -135,6 +135,8 @@ internal sealed class TestPki
         EmailSigner = Leaf("CN=Mail Signer", mailKey, Intermediate, Now.AddYears(-1), Now.AddYears(5), Usage.EmailProtection);
         using var strangerKey = RSA.Create(2048);
         Stranger = Leaf("CN=Stranger", strangerKey, OtherRoot, Now.AddYears(-1), Now.AddYears(5), Usage.Sign);
+        using var otherTsaKey = RSA.Create(2048);
+        OtherTsa = Leaf("CN=Other TSA", otherTsaKey, OtherRoot, Now.AddYears(-1), Now.AddYears(5), Usage.Timestamp);
     }
 
     public X509Certificate2 Root { get; }
@@ -154,6 +156,9 @@ internal sealed class TestPki
     public X509Certificate2 OtherRoot { get; }
 
     public X509Certificate2 Stranger { get; }
+
+    /// <summary>A time-stamp authority certificate issued by <see cref="OtherRoot"/>, which no test trusts by default.</summary>
+    public X509Certificate2 OtherTsa { get; }
 
     /// <summary>A certificate whose key usage is keyEncipherment only.</summary>
     public X509Certificate2 KeyEnciphermentSigner { get; }
@@ -396,6 +401,7 @@ internal static class CmsKit
     {
         TestPki pki = TestPki.Shared;
         tsa ??= pki.Tsa;
+        X509Certificate2[] chainCerts = tsa == pki.OtherTsa ? [tsa, pki.OtherRoot] : [tsa, pki.Intermediate];
         byte[] tst = Der.Seq(
             Der.Int(1),
             Der.Oid("1.2.3.4.1"),
@@ -403,7 +409,7 @@ internal static class CmsKit
             Der.Int(42),
             Der.GeneralizedTime(time),
             nonce is null ? [] : Der.IntBytes(nonce));
-        var spec = new CmsSpec { Hash = HashAlgorithmName.SHA256, Cades = true, SigningTime = time, Embedded = [tsa, pki.Intermediate] };
-        return Build(Hash(HashAlgorithmName.SHA256, tst), tsa, [tsa, pki.Intermediate], spec, tst, "1.2.840.113549.1.9.16.1.4");
+        var spec = new CmsSpec { Hash = HashAlgorithmName.SHA256, Cades = true, SigningTime = time, Embedded = chainCerts };
+        return Build(Hash(HashAlgorithmName.SHA256, tst), tsa, chainCerts, spec, tst, "1.2.840.113549.1.9.16.1.4");
     }
 }

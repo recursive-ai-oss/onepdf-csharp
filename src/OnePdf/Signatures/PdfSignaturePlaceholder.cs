@@ -69,9 +69,15 @@ public static class PdfSignatureHole
         }
 
         long hole = holeEnd - holeStart;
-        if (holeStart < 0 || hole < 2 || hole > (2L * MaxCapacity) + 2 || holeEnd > output.Length || ((hole - 2) & 1) != 0)
+        if (holeStart < 0 || hole < 2 || hole > (2L * MaxCapacity) + 2 || holeEnd > output.Length)
         {
             throw new ArgumentException("The offsets are not a valid /Contents hole inside the stream.");
+        }
+
+        if (((hole - 2) & 1) != 0)
+        {
+            // Hex digits come in pairs, so an odd length cannot be a hole this library wrote: the offsets point somewhere else.
+            throw new PdfSigningException(PdfSigningError.BadHole, "The bytes at the hole offsets are not an empty, zero-filled /Contents string.");
         }
 
         int capacity = (int)((hole - 2) / 2);
