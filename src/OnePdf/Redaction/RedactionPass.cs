@@ -138,7 +138,12 @@ internal sealed class RedactionPass
         }
 
         _doc.ResetPageViews();
-        _doc.MarkRedacted();
+        // A call that found nothing to do (no areas, no annotations, no extra clean-up) leaves the document as it was.
+        if (regions.Count > 0 || applied is { Count: > 0 } || _opt.MetadataTerms.Count > 0 || _opt.RemoveJavaScript || _opt.RemoveEmbeddedFiles || _opt.RemoveThumbnails)
+        {
+            _doc.MarkRedacted();
+        }
+
         return _res;
     }
 
@@ -198,6 +203,16 @@ internal sealed class RedactionPass
                 {
                     plan.Keep.Add(a);
                 }
+            }
+        }
+
+        // The interpreter skips a content stream it cannot decode (or reads only what decoded), and the page would be written back without
+        // the rest. Stop here instead: the document is still unchanged in this phase.
+        foreach (PdfStream content in page.ContentStreams)
+        {
+            if (content.FindUnreadableReason(_ct) is { } unreadable)
+            {
+                throw new PdfRedactionException($"Page {index + 1} could not be redacted safely: a content stream cannot be read completely: {unreadable}.", index);
             }
         }
 

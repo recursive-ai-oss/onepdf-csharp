@@ -4,6 +4,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- Redaction: rewritten content keeps its tokens apart. When `Redact` or `ApplyRedactAnnotations` rewrote a content stream it sometimes wrote two tokens with no white space between them (ISO 32000-2 7.8.2 needs it), which a reader sees as one unknown operator. A text line shown with `'` was written as `TdT*`, so the line was drawn 20 pt too far left; a line shown with `"` was written as `'0 Tw 0 Tc`, so the lines after it were no longer drawn; and with `PdfRedactionVectorMode.ClipOut` the colour operator ran into the inserted `q` (`1 0 0 rgq`), so the path that was kept came out black instead of its own colour. Every piece the rewrite inserts is now separated from what is before it. **Redacted files written by 1.6.0 through 1.25.2 can be affected** (text moved or missing, paths in the wrong colour; the glued writes were there from the first redaction release): run redaction again on the original documents with 1.25.3 and replace the old output. The removal of the redacted content itself was not affected.
+- Redaction: a page whose content stream cannot be decoded (or a form or annotation appearance stream on it that is cut short or invalid) now stops the call with `PdfRedactionException` naming the page, and the document stays unchanged, as `docs/redaction.md` says. Before, the page was written back with an empty content stream, so everything on it was lost, including the content that was not meant to go.
+- `PdfDocument.IsRedacted` stays false when `ApplyRedactAnnotations` (or `Redact` with no areas) found nothing to do and changed nothing.
+- `PdfFlattenResult.FormRemoved` is true when the document has no `/AcroForm` after flattening, also when it never had one.
+
 ## [1.25.2] - 2026-12-03
 
 ### Fixed
