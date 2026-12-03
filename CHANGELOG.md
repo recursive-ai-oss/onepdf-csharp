@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- Text extraction: Arabic lam-alef words in layout text (`PdfTextMode.Layout`). When a font draws the hamza of lam-alef-hamza as its own glyph with no advance at the ligature's position, glyphs at equal positions were put in an arbitrary order, so the hamza came before the lam and the next letter was split off as a separate word (`الإسكندرية` came out as two words). Glyphs at the same position now keep the order they were drawn in. Layout text also reverses the letters of a single glyph that stands for several right-to-left letters (lam-alef, lam-yeh) as reading-order text already did, so a ligature glyph no longer swaps its letters.
+
 ## [1.25.1] - 2026-11-26
 
 ### Fixed

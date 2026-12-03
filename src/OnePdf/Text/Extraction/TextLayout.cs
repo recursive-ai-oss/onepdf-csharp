@@ -969,7 +969,7 @@ internal static class TextLayout
                 ks[q] = new KeyIdx { Key = items[i].X0, Idx = i };
             }
 
-            IntroSort.SortNearlyOrdered<KeyIdx, ByKeyOrder>(ks.AsSpan(0, len), scratch);
+            IntroSort.SortNearlyOrdered<KeyIdx, ByKeyThenIndexOrder>(ks.AsSpan(0, len), scratch);
             for (int q = 0; q < len; q++)
             {
                 sorted[s + q] = ks[q].Idx;
@@ -2290,7 +2290,7 @@ internal static class TextLayout
     /// characters (an Arabic lam-alef or lam-yeh ligature) holds them in logical order in its text; the page shows them reversed with the
     /// rest of the run, so their order inside the glyph is reversed here and the reordering restores it.
     /// </summary>
-    private static string VisualWordText(PdfTextGlyph[] g, Item[] items, int[] ids, int start, int len)
+    internal static string VisualWordText(PdfTextGlyph[] g, Item[] items, int[] ids, int start, int len)
     {
         var sb = new StringBuilder();
         for (int k = 0; k < len; k++)

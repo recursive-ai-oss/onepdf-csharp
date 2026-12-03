@@ -15,6 +15,19 @@ internal readonly struct ByKeyOrder : ISortOrder<KeyIdx>
     public static int Compare(in KeyIdx a, in KeyIdx b) => a.Key.CompareTo(b.Key);
 }
 
+/// <summary>
+/// Orders <see cref="KeyIdx"/> by key, then by index, so glyphs at the same position keep the order they were drawn in. A shaped mark that
+/// takes no advance (the hamza of an Arabic lam-alef-hamza) is drawn before the ligature it sits on and must stay before it.
+/// </summary>
+internal readonly struct ByKeyThenIndexOrder : ISortOrder<KeyIdx>
+{
+    public static int Compare(in KeyIdx a, in KeyIdx b)
+    {
+        int c = a.Key.CompareTo(b.Key);
+        return c != 0 ? c : a.Idx.CompareTo(b.Idx);
+    }
+}
+
 /// <summary>Orders <see cref="Key2Idx"/> by its first value, then its second.</summary>
 internal readonly struct ByKey2Order : ISortOrder<Key2Idx>
 {
