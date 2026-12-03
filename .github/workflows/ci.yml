@@ -27,3 +27,32 @@ jobs:
         run: dotnet build -c Release
       - name: Test
         run: dotnet test -c Release --no-build
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - name: Artifacts directory
+        shell: bash
+        run: echo "ONEPDF_ARTIFACTS=$RUNNER_TEMP/artifacts" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build -c Release
+      - name: Test
+        run: dotnet test -c Release --no-build
+      - name: Native AOT toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+      - name: Publish AOT smoke app (warnings are errors)
+        run: dotnet publish tests/OnePdf.AotSmoke -c Release -r linux-arm64 -o "$RUNNER_TEMP/smoke" -warnaserror
+      - name: Run AOT smoke app
+        run: '"$RUNNER_TEMP/smoke/OnePdf.AotSmoke"'
+      - name: Publish layout AOT smoke app (warnings are errors)
+        run: dotnet publish tests/OnePdf.Layout.AotSmoke -c Release -r linux-arm64 -o "$RUNNER_TEMP/layout-smoke" -warnaserror
+      - name: Run layout AOT smoke app
+        run: '"$RUNNER_TEMP/layout-smoke/OnePdf.Layout.AotSmoke"'
+      - name: Publish layout core AOT smoke app (warnings are errors)
+        run: dotnet publish tests/OnePdf.Layout.Core.AotSmoke -c Release -r linux-arm64 -o "$RUNNER_TEMP/layout-core-smoke" -warnaserror
+      - name: Run layout core AOT smoke app
+        run: '"$RUNNER_TEMP/layout-core-smoke/OnePdf.Layout.Core.AotSmoke"'
