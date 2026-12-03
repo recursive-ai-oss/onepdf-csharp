@@ -94,7 +94,7 @@ Hidden text layers (render mode 3, or content in a hidden optional content group
 
 ## Encryption
 
-A PDF/UA-1 save can set new encryption if the permissions keep accessibility extraction. With AES-256 the file is written as PDF 1.7 (ISO 14289-1 6.1 needs a `%PDF-1.n` header) and the catalog carries `/Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 8 >> >>`, the Adobe extension that defines AES-256 (revision 6) for 1.7 readers. PDF/UA-2 stays PDF 2.0. PDF/A files cannot be encrypted.
+A PDF/UA-1 save can set new encryption if the permissions keep accessibility extraction. With AES-256 the file is written as PDF 1.7 (ISO 14289-1 6.1 needs a `%PDF-1.n` header) and the catalog carries `/Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 8 >> >>`, the Adobe extension that defines AES-256 (revision 6) for 1.7 readers. The same holds when the save keeps an existing AES-256 file, and a document whose own header says 2.0 is written as 1.7 under part 1. The preparation is done on the open document, so the extension entry stays in that instance's catalog after the save (harmless in a later PDF 2.0 save). PDF/UA-2 stays PDF 2.0. PDF/A files cannot be encrypted.
 
 ## PDF/UA-2
 

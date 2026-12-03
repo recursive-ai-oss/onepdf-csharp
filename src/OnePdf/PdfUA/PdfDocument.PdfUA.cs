@@ -121,12 +121,23 @@ internal static class PdfUAProcessor
             }
 
             string? exact = part2 ? "2.0" : null;
-            if (!part2 && options.Encryption == PdfEncryptionAction.Set && options.NewEncryption is { Cipher: PdfCipher.Aes256 })
+            if (!part2)
             {
-                // ISO 14289-1 6.1 (via ISO 32000-1 7.5.2) wants a %PDF-1.n header, but AES-256 output is otherwise stamped PDF 2.0. The file is
-                // written as 1.7 and declares the Adobe extension that defines AES-256 (revision 6) for 1.7 readers.
-                exact = "1.7";
-                DeclareAdobeAes256(doc);
+                // ISO 14289-1 6.1 (via ISO 32000-1 7.5.2) wants a %PDF-1.n header, but AES-256 output (new, or an existing revision 6 file
+                // that is kept) is otherwise stamped PDF 2.0, and so is a document whose own header says 2.0. The file is written as 1.7;
+                // AES-256 then declares the Adobe extension that defines it (revision 6) for 1.7 readers.
+                bool newAes256 = options.Encryption == PdfEncryptionAction.Set && options.NewEncryption is { Cipher: PdfCipher.Aes256 };
+                bool keptAes256 = options.Encryption == PdfEncryptionAction.Keep && doc.Decryptor is not null
+                    && doc.Trailer.GetDictionary("Encrypt") is { } enc6 && enc6.GetInt("R") >= 6;
+                if (newAes256 || keptAes256)
+                {
+                    exact = "1.7";
+                    DeclareAdobeAes256(doc);
+                }
+                else if (doc.Version is { } dv && string.CompareOrdinal(dv, "2.0") >= 0)
+                {
+                    exact = "1.7";
+                }
             }
 
             result = new PdfSaveOptions { MinimumVersion = options.MinimumVersion, ExactVersion = exact };
