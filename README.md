@@ -233,7 +233,7 @@ catch (PdfFormatException e) { Console.WriteLine(e.Message); }
   `PdfSourceChangedException` (all `PdfException`), plus argument exceptions, `OperationCanceledException` and I/O exceptions passed
   through.
 - **Limits** are on by default (`PdfLimits.Default`: for example 256 MiB per decoded stream, an expansion ratio of 1100 after the
-  first 16 MiB, nesting 256, 2^23 objects, 2^24 operators per page, 2^28 image pixels). `PdfLimits.Unrestricted` turns them off.
+  first 16 MiB, nesting 256, 2^23 objects, 2^24 operators, 2^21 device calls and 2^19 glyphs per page, 2^28 image pixels). `PdfLimits.Unrestricted` turns them off.
   Wall-clock limits are yours: pass a `CancellationToken`.
 
 ## Print geometry

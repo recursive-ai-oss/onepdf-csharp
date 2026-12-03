@@ -246,7 +246,14 @@ internal sealed partial class ContentInterpreter
         for (int i = 0; i < 256; i++)
         {
             input[0] = i / 255.0;
-            if ((f.Evaluate(input, output) & FunctionStatus.BadProgram) != 0)
+            FunctionStatus status = f.Evaluate(input, output);
+            if ((status & FunctionStatus.OperationLimit) != 0)
+            {
+                Report(PdfSeverity.Warning, "A soft mask /TR function ran past the limit of " + _limits.MaxType4Operations + " operations; identity was used.");
+                return null;
+            }
+
+            if ((status & FunctionStatus.BadProgram) != 0)
             {
                 Report(PdfSeverity.Warning, "A soft mask /TR function has a damaged program; identity was used.");
                 return null;
@@ -322,6 +329,11 @@ internal sealed partial class ContentInterpreter
         {
             case "Image":
                 {
+                    if (!SpendDraw())
+                    {
+                        break;
+                    }
+
                     PdfGraphicsState s = Snapshot();
                     (double dw, double dh) = DeviceExtent(s.Ctm);
                     var img = new PdfImage(xo.Dictionary, xo, default, name, _doc, _res, dw, dh);
@@ -432,7 +444,7 @@ internal sealed partial class ContentInterpreter
         {
             bool needGroup = !isMask && transparency
                 && (_g.FillAlpha < 1 || _g.StrokeAlpha < 1 || _g.Blend != "Normal" || _g.SoftMask != 0 || isolated || knockout);
-            if (needGroup)
+            if (needGroup && SpendDraw())
             {
                 PdfBounds gb = bbox is { } b0 ? fm.TransformBounds(b0) : PdfBounds.Unbounded;
                 var info = new PdfGroupInfo(gb, isolated, knockout, group!.Get("CS"));
@@ -459,7 +471,7 @@ internal sealed partial class ContentInterpreter
             // Patterns selected inside the form are anchored to the form's space (ISO 32000-2 8.7.3.1).
             _patternBase = _g.Ctm;
 
-            if (bbox is { } b)
+            if (bbox is { } b && SpendDraw())
             {
                 double[] pts = [b.Left, b.Bottom, b.Right, b.Bottom, b.Right, b.Top, b.Left, b.Top];
                 var rect = new PdfPath(RectVerbs, pts);
@@ -522,7 +534,7 @@ internal sealed partial class ContentInterpreter
         }
 
         PdfShading? shading = LoadShading(sh);
-        if (shading is null)
+        if (shading is null || !SpendDraw())
         {
             return;
         }
@@ -549,7 +561,7 @@ internal sealed partial class ContentInterpreter
             Report(PdfSeverity.Warning, "An inline image has no closing EI; it extends to the end of the stream.");
         }
 
-        if (_hidden == 0)
+        if (_hidden == 0 && SpendDraw())
         {
             PdfGraphicsState s = Snapshot();
             (double dw, double dh) = DeviceExtent(s.Ctm);
