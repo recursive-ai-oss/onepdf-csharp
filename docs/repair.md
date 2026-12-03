@@ -137,6 +137,7 @@ One pass over the file, byte by byte, no whole-file buffer:
 | `MaxNestingDepth` | on entering each array or dictionary level (explicit stack, no recursion) |
 | `MaxDecodedStreamBytes`, `MaxExpansionRatio` | by the filters while they run; raw stored size before reading it |
 | `MaxRecursionDepth` | reference-to-reference chains |
+| `MaxFilterChainLength` (default 32) | the length of a `/Filter` array, once, before any stage runs; a longer chain makes the stream unreadable (`PdfLimitException`). Real files use one to three filters; the longest array in the committed files has 2 and in about 13,700 local sample files 6 |
 
 ## Limits checked while interpreting a page
 
@@ -148,7 +149,7 @@ page stops cleanly with an error diagnostic: the device is closed and balanced, 
 | `MaxOperatorsPerPage` | 2^24 | every content operator, forms and annotations included |
 | `MaxDrawCallsPerPage` | 2^21 | calls to the device: paths, clips, glyph runs, images, shadings, groups. Nested forms can draw one shape a billion times inside the nesting bound, so the operator count alone does not keep a recording device small |
 | `MaxGlyphsPerPage` | 2^19 | glyphs shown, counted before each one is built, so one string of millions of characters stops at the limit. A retained glyph costs several hundred bytes through text extraction, so this keeps one page well under 1 GiB |
-| `MaxType4Operations` | 100,000 | operations in one evaluation of a PostScript calculator function. A tint transform that runs past it is stopped, its colour is not reliable, and one warning per transform is recorded (an error in a strict document) |
+| `MaxType4Operations` | 100,000 | operations in one evaluation of a PostScript calculator function. A tint transform or a shading function that runs past it is stopped, its colour is not reliable, and one warning per transform or shading is recorded (an error in a strict document). `PdfShading.FunctionLimitExceeded` tells a device that a shading's colours came from a stopped function |
 
 Real pages stay well under the draw and glyph limits: across the committed test files and about 13,700 local sample files the
 busiest page makes about 179,000 device calls and the densest shows about 290,000 glyphs. Raise the limits in `PdfLimits` for

@@ -48,6 +48,14 @@ internal sealed class ShadingKit : IDisposable
         return new ShadingKit(doc, TestPdf.Record(doc));
     }
 
+    /// <summary>Interprets page 1 of a file whose page paints a shading and returns that shading.</summary>
+    public static PdfShading? FirstShading(PdfDocument doc)
+    {
+        var c = new Collector();
+        TestPdf.Record(doc).Replay(c);
+        return c.Shadings.Count > 0 ? c.Shadings[0] : null;
+    }
+
     internal sealed class Collector : PdfDevice
     {
         public List<PdfShading> Shadings { get; } = [];

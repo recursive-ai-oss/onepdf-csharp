@@ -75,6 +75,12 @@ internal static class StreamFilters
     public static FilterResult DecodeChain(IReadOnlyList<string> names, IReadOnlyList<FilterParameters?>? parameters, ReadOnlyMemory<byte> input, in DecodeLimits limits, long expectedSize, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(names);
+        if (limits.MaxFilters > 0 && names.Count > limits.MaxFilters)
+        {
+            // Checked once, before any stage runs, so a /Filter array of thousands of names costs nothing per name.
+            return new FilterResult(ReadOnlyMemory<byte>.Empty, FilterIssues.LimitExceeded, "A stream lists " + names.Count + " filters; the limit is " + limits.MaxFilters + ".", 0);
+        }
+
         ReadOnlyMemory<byte> data = input;
         FilterIssues issues = FilterIssues.None;
         string? message = null;

@@ -19,6 +19,7 @@ public sealed record PdfLimits
         MaxObjects = int.MaxValue,
         MaxOperatorsPerPage = long.MaxValue,
         MaxType4Operations = long.MaxValue,
+        MaxFilterChainLength = int.MaxValue,
         MaxDrawCallsPerPage = long.MaxValue,
         MaxGlyphsPerPage = long.MaxValue,
         MaxImagePixels = long.MaxValue,
@@ -69,6 +70,13 @@ public sealed record PdfLimits
 
     /// <summary>Most operations in one evaluation of a Type 4 function. Default 100,000.</summary>
     public long MaxType4Operations { get; init; } = 100_000;
+
+    /// <summary>
+    /// Most filters in one stream's <c>/Filter</c> array (ISO 32000-2 7.4). Real files use one to three. A longer chain makes the stream
+    /// unreadable: <see cref="PdfStream.GetDecodedBytes"/> throws <see cref="PdfLimitException"/>, and an inline image stops the page with the
+    /// same error. Checked before any stage runs. Default 32.
+    /// </summary>
+    public int MaxFilterChainLength { get; init; } = 32;
 
     /// <summary>Most pixels in one image. Default 2^28.</summary>
     public long MaxImagePixels { get; init; } = 1L << 28;

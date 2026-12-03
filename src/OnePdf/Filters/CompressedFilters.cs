@@ -342,5 +342,23 @@ internal static class CompressedFilters
 
     internal static bool IsWhite(byte b) => b is 0 or 9 or 10 or 12 or 13 or 32;
 
-    internal static void Note(ref string? message, string text) => message = message is null ? text : message + "; " + text;
+    // Messages are joined with "; " but stop growing at this length, so a chain of thousands of stages that each complain costs
+    // a bounded string per stage instead of re-copying an ever longer one.
+    private const int MaxMessageLength = 1024;
+
+    internal static void Note(ref string? message, string text)
+    {
+        if (message is null)
+        {
+            message = text;
+        }
+        else if (message.Length < MaxMessageLength)
+        {
+            message = message + "; " + text;
+            if (message.Length >= MaxMessageLength)
+            {
+                message += "; ...";
+            }
+        }
+    }
 }
