@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.25.2] - 2026-12-03
+
 ### Fixed
 
 - Text extraction: Arabic lam-alef words in layout text (`PdfTextMode.Layout`). When a font draws the hamza of lam-alef-hamza as its own glyph with no advance at the ligature's position, glyphs at equal positions were put in an arbitrary order, so the hamza came before the lam and the next letter was split off as a separate word (`الإسكندرية` came out as two words). Glyphs at the same position now keep the order they were drawn in. Layout text also reverses the letters of a single glyph that stands for several right-to-left letters (lam-alef, lam-yeh) as reading-order text already did, so a ligature glyph no longer swaps its letters.
@@ -495,6 +497,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.25.2]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.25.2
 [1.25.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.25.1
 [1.25.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.25.0
 [1.24.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.24.1
