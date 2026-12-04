@@ -670,6 +670,11 @@ internal sealed class TaggingPass
             d.SetEntry("S", new PdfName(n.Element is null ? "Document" : TagText.RoleName(n.Element.Role)));
             d.SetEntry("P", i == 0 ? root : _nodes[n.Parent].Reference);
             WriteKids(d, n, treeEntries);
+            if (n.Element is { } empty && n.Kids.Count == 0)
+            {
+                _result.WarningList.Add($"A {TagText.RoleName(empty.Role)} element has neither content nor children.");
+            }
+
             if (n.Element is { } el)
             {
                 if (!string.IsNullOrEmpty(el.Alt))
@@ -856,7 +861,7 @@ internal sealed class TaggingPass
                 continue;
             }
 
-            if (slot.Items.Count == 0 && !slot.IsArtifact && slot.Content.Kind != PdfTagContent.Kinds.Annotation)
+            if (slot.Items.Count == 0 && !slot.IsArtifact && !slot.Absorbed && slot.Content.Kind != PdfTagContent.Kinds.Annotation)
             {
                 _result.WarningList.Add($"A {slot.Tag} element has a reference that matched no painted content.");
             }

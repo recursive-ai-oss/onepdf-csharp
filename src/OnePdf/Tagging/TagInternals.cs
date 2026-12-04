@@ -33,6 +33,9 @@ internal sealed class TagSlot
     /// <summary>The marked-content sequences of the slot, in content order, once the pages are done.</summary>
     public List<ContentItem> Items = [];
 
+    /// <summary>True when a form holding this slot's content was wrapped whole with another slot of the same element, which carries the marked content.</summary>
+    public bool Absorbed;
+
     public bool IsArtifact => Artifact;
 
     public bool IsGraphics => Content.Kind == PdfTagContent.Kinds.Graphics;

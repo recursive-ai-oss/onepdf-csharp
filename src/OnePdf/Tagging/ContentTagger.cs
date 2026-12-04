@@ -35,6 +35,7 @@ internal sealed class TagCtx
     /// <summary>The summary Finish leaves for the parent: every painted mark belongs to <see cref="SingleOwner"/>, or to several owners.</summary>
     public bool Mixed;
     public int SingleOwner = -1;
+    public long SingleGroup = -1;
     public bool SawOwner;
 
     /// <summary>The copy of this stream that was made, if the stream turned out to need one.</summary>
@@ -938,14 +939,26 @@ internal sealed class ContentTagger : PdfDevice, IContentTap
         void Note(int key)
         {
             int effective = key >= 0 ? key : -1;
+
+            // Slots of one element (several blocks given to the same paragraph) count as one owner: a form that holds only their content is wrapped
+            // whole, and the first slot carries the sequence. An artifact slot is its own owner.
+            long group = key < 0 ? -1 : _slots[key].IsArtifact ? key : (1L << 32) + _slots[key].NodeIndex;
             if (!ctx.SawOwner)
             {
                 ctx.SawOwner = true;
                 ctx.SingleOwner = effective;
+                ctx.SingleGroup = group;
             }
             else if (ctx.SingleOwner != effective)
             {
-                ctx.Mixed = true;
+                if (ctx.SingleGroup == group)
+                {
+                    _slots[key].Absorbed = true;
+                }
+                else
+                {
+                    ctx.Mixed = true;
+                }
             }
         }
 
