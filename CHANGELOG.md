@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.26.1] - 2026-12-04
+
 ### Fixed
 
 - PDF/A conversion: a file that had no XMP packet now lists `MetadataWritten` among the changes, as the packet is written. A simple font whose embedded CFF program was labelled `CIDFontType0C` (or the reverse) is relabelled to match its font kind (ISO 19005-2 6.2.11.4.1). Level U conversion maps a Type 3 glyph whose name carries no character to a private-use code, so the `/ToUnicode` map is complete (6.2.11.7). A JPEG 2000 image without its signature box or JP2 Header box is refused instead of passing the check (6.2.8.3).
@@ -540,6 +542,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.26.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.1
 [1.26.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.0
 [1.25.2]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.25.2
 [1.25.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.25.1
