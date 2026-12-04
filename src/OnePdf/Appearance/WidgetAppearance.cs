@@ -625,7 +625,15 @@ internal static class WidgetAppearance
                 break;
             default:
                 chain = new FontChain(c.Cache.Get(c.Doc, c.Cache.Standard("ZapfDingbats")), []);
-                if (chain[0].TryEncode(mark, out byte code, out double adv) || chain[0].TryEncode(0x2022, out code, out adv))
+                // /MK /CA is a ZapfDingbats string (ISO 32000-2 12.5.6.19, Table 189): its characters are the font's own codes.
+                byte code = 0;
+                bool have = chain[0].TryEncodeCode(mark, out double adv);
+                if (have)
+                {
+                    code = (byte)mark;
+                }
+
+                if (have || chain[0].TryEncode(mark, out code, out adv) || chain[0].TryEncode(0x2022, out code, out adv))
                 {
                     double fs = u;
                     var one = new List<ShapedGlyph> { new(0, code, adv, false, false) };
