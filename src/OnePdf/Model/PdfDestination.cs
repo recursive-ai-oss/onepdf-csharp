@@ -77,7 +77,18 @@ public sealed class PdfAction
     {
         _doc = doc;
         Dictionary = dictionary;
-        _destination = new Lazy<PdfDestination?>(() => doc.ResolveDestination((dictionary.GetRaw("SD") ?? dictionary.GetRaw("D")) is { } d ? doc.Resolve(d) : null, 0), LazyThreadSafetyMode.ExecutionAndPublication);
+        _destination = new Lazy<PdfDestination?>(() =>
+        {
+            PdfObject? target = (dictionary.GetRaw("SD") ?? dictionary.GetRaw("D")) is { } d ? doc.Resolve(d) : null;
+            if (dictionary.GetName("S") is "GoToR" or "GoToE" && target is PdfString or PdfName)
+            {
+                // ISO 32000-2 12.6.4.3: the name is defined in the other file, so it is kept as a name and never looked up here.
+                string remoteName = target is PdfString ps ? ps.GetText() : ((PdfName)target).Value;
+                return new PdfDestination("Fit", -1, null, remoteName, new double?[5], true);
+            }
+
+            return doc.ResolveDestination(target, 0);
+        }, LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     /// <summary>The action dictionary.</summary>
@@ -152,7 +163,9 @@ public sealed partial class PdfDocument
     public PdfDestination? GetNamedDestination(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        return ResolveDestination(new PdfString(Encoding.UTF8.GetBytes(name)), 0);
+
+        // Look the key up as the text it decodes to (a key written as UTF-16BE or PDFDocEncoding is the same name), not as UTF-8 bytes.
+        return NamedDestinationsLazy().Value.TryGetValue(name, out PdfObject? target) ? ResolveDestination(target, 0, name) : null;
     }
 
     private Dictionary<string, PdfObject> LoadNamedDestinations()
@@ -188,9 +201,8 @@ public sealed partial class PdfDocument
     /// Turns a destination value (an explicit array, a dictionary with <c>/D</c>, or a name or string to look up) into a
     /// <see cref="PdfDestination"/>. A named destination that resolves to another name is followed up to the recursion limit.
     /// </summary>
-    internal PdfDestination? ResolveDestination(PdfObject? value, int depth)
+    internal PdfDestination? ResolveDestination(PdfObject? value, int depth, string? name = null)
     {
-        string? name = null;
         for (int hops = 0; hops <= Limits.MaxRecursionDepth; hops++)
         {
             value = Resolve(value);

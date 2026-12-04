@@ -44,6 +44,11 @@ public static class PdfDate
                         minute = v;
                         if (Digits(s, ref pos, 2, out v))
                         {
+                            if (v > 60)
+                            {
+                                return false;
+                            }
+
                             second = Math.Min(v, 59);
                         }
                     }
