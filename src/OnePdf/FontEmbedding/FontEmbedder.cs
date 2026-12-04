@@ -116,7 +116,10 @@ internal static class FontEmbedder
                 g = chosen > 0 && chosen < program.GlyphCount ? chosen : 0;
             }
 
-            if (g == 0 && symbolicSource)
+            // A face that stands in for Symbol or ZapfDingbats (Latin letters at the Latin codes) is reached through the character the glyph name stands
+            // for; reading its Macintosh or Latin cmap by code would draw the Latin letter of that code. Only a (3,0) map is a real symbol layout.
+            bool standIn = stdName is "Symbol" or "ZapfDingbats" && !program.HasMicrosoftSymbolCmap;
+            if (g == 0 && symbolicSource && !standIn)
             {
                 g = program.GetGlyphForSymbolicCode(code);
             }

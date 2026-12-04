@@ -96,7 +96,11 @@ public sealed class PdfFontFile
     /// <summary>The raw <c>OS/2</c> <c>fsType</c> flags; 0 when the file has no <c>OS/2</c> table or is a bare CFF program.</summary>
     public int FsType => _sfnt is not null ? EmbeddingFlags(_sfnt) : 0;
 
-    /// <summary>The embedding permission <see cref="FsType"/> expresses (the most restrictive bit wins).</summary>
+    /// <summary>
+    /// The embedding permission <see cref="FsType"/> expresses. Bit 1 (restricted) only takes effect when it is the only permission bit set: the OpenType
+    /// specification says that for OS/2 versions 0 to 2 the least restrictive permission present takes precedence, so <c>0x0006</c> reads as
+    /// <see cref="PdfFontEmbeddingRights.PreviewAndPrint"/>. Between bits 2 and 3 the more restrictive (preview and print) is reported. Bit 9 (bitmap only) always applies.
+    /// </summary>
     public PdfFontEmbeddingRights EmbeddingRights
     {
         get
@@ -132,6 +136,8 @@ public sealed class PdfFontFile
 
     /// <summary>True when the file has a symbol character map ((3,0)) or a Macintosh Roman one ((1,0)) that selects glyphs by character code.</summary>
     public bool HasSymbolicCmap => _cmap30 is not null || _cmap10 is not null;
+
+    internal bool HasMicrosoftSymbolCmap => _cmap30 is not null;
 
     /// <summary>True when glyphs have names (a bare CFF program, an OpenType-CFF file, or a TrueType <c>post</c> table of format 2).</summary>
     public bool HasGlyphNames => _program.FindGlyph(".notdef") >= 0;
