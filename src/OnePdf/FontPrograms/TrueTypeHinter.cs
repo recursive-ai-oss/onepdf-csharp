@@ -144,15 +144,14 @@ internal sealed class TrueTypeHinter
     }
 
     /// <summary>
-    /// Prepares the interpreter at a pixel size: runs the font program and the control value program. Null when the font has no
-    /// usable programs, the size is out of range, or either program fails or switches instructions off (the font is then used
+    /// Prepares the interpreter at a pixel size: runs the font program and the control value program. Null when the size is out of range, or either program fails or switches instructions off (the font is then used
     /// without its programs); <paramref name="failure"/> then says why.
     /// </summary>
     /// <remarks>With <c>native</c> true the programs run with version 35 semantics (movement along both axes), otherwise in the backward compatible mode.</remarks>
     public static TrueTypeHinter? Create(int unitsPerEm, double pixelSize, bool native, ReadOnlyMemory<byte> fpgm, ReadOnlyMemory<byte> prep, ReadOnlyMemory<byte> cvt, ReadOnlyMemory<byte> maxp, out string? failure)
     {
         failure = null;
-        if (!(pixelSize >= 4 && pixelSize <= 16384) || unitsPerEm <= 0 || maxp.Length < 32 || (fpgm.Length == 0 && prep.Length == 0))
+        if (!(pixelSize >= 4 && pixelSize <= 16384) || unitsPerEm <= 0 || maxp.Length < 32)
         {
             failure = "the font has no usable programs or maxp table";
             return null;

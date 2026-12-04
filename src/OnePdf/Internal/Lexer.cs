@@ -358,6 +358,7 @@ internal sealed class Lexer : IDisposable
         ulong fracDigits = 0;
         int fracCount = 0;
         double scale = 1;
+        bool ended = false;
 
         while (true)
         {
@@ -366,7 +367,11 @@ internal sealed class Lexer : IDisposable
             {
                 seenDigit = true;
                 int d = b - '0';
-                if (!seenDot)
+                if (ended)
+                {
+                    // Past a second decimal point or a minus inside the digits: the rest is consumed and ignored ("1.2.3" is 1.2, "5-3" is 5).
+                }
+                else if (!seenDot)
                 {
                     if (intPart > (ulong.MaxValue - 9) / 10)
                     {
@@ -389,7 +394,11 @@ internal sealed class Lexer : IDisposable
             else if (b == '.')
             {
                 // A second dot ends the useful part; the remaining digits are consumed and ignored.
-                seenDot = true;
+                if (!ended)
+                {
+                    ended = seenDot;
+                    seenDot = true;
+                }
             }
             else if (b == '-')
             {
@@ -397,6 +406,10 @@ internal sealed class Lexer : IDisposable
                 if (!seenDigit)
                 {
                     negative = true;
+                }
+                else
+                {
+                    ended = true;
                 }
             }
             else if (b != '+')
@@ -408,6 +421,13 @@ internal sealed class Lexer : IDisposable
         }
 
         Position = p;
+        if (!seenDot && !overflow && negative && intPart == (ulong)long.MaxValue + 1)
+        {
+            t.Kind = TokenKind.Integer;
+            t.Int = long.MinValue;
+            return;
+        }
+
         if (!seenDot && !overflow && intPart <= long.MaxValue)
         {
             t.Kind = TokenKind.Integer;

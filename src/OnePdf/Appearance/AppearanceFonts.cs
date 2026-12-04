@@ -9,6 +9,7 @@ namespace OnePdf.Appearance;
 internal sealed class AppearanceFont
 {
     private readonly Dictionary<int, (byte Code, double Advance)> _map = [];
+    private readonly double[] _codeAdvance = new double[256];
 
     public AppearanceFont(PdfDictionary dictionary, PdfFont font)
     {
@@ -25,6 +26,11 @@ internal sealed class AppearanceFont
         {
             one[0] = (byte)code;
             int next = font.Next(one, 0, out FontGlyph? g);
+            if (g is not null && next > 0 && g.Advance > 0)
+            {
+                _codeAdvance[code] = g.Advance;
+            }
+
             if (g is null || next <= 0 || !g.HasUnicode || g.Unicode.Length == 0)
             {
                 continue;
@@ -46,6 +52,13 @@ internal sealed class AppearanceFont
     public PdfDictionary Dictionary { get; }
 
     public bool Usable { get; }
+
+    /// <summary>True when the font has a glyph for the single-byte <paramref name="code"/> itself (for text whose characters are font codes, as a check box <c>/MK /CA</c> is).</summary>
+    public bool TryEncodeCode(int code, out double advance)
+    {
+        advance = code is >= 0 and < 256 ? _codeAdvance[code] : 0;
+        return advance > 0;
+    }
 
     public bool TryEncode(int scalar, out byte code, out double advance)
     {
