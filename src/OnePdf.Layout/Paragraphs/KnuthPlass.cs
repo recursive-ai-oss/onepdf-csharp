@@ -63,7 +63,10 @@ public sealed partial class ShapedParagraph
 
         if (result is null && !problem.Aborted)
         {
-            result = problem.Solve(hasHyphens, double.PositiveInfinity, o.EmergencyStretch, true);
+            // No emergency stretch here: the pass accepts any line that is not too full, and a line with nothing to stretch is as bad as can be
+            // (badness 10000), so the cheapest set of breaks is the one with the fewest such lines. Stretch that is only emergency room would
+            // make a glue-less line look cheaper than a line of real spaces.
+            result = problem.Solve(hasHyphens, double.PositiveInfinity, 0, true);
         }
 
         if (result is null)

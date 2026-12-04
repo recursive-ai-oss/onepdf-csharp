@@ -9,10 +9,10 @@ public enum NumberingStyle
     /// <summary>1, 2, 3, ...</summary>
     Arabic = 0,
 
-    /// <summary>a, b, ..., z, aa, ab, ...</summary>
+    /// <summary>a, b, ..., z, aa, bb, ..., zz, aaa, ... (the letter repeats, as ISO 32000-2 12.4.2 writes page labels).</summary>
     LowerLetters,
 
-    /// <summary>A, B, ..., Z, AA, AB, ...</summary>
+    /// <summary>A, B, ..., Z, AA, BB, ..., ZZ, AAA, ...</summary>
     UpperLetters,
 
     /// <summary>i, ii, iii, iv, ... Numbers above 3999 are written in decimal.</summary>
@@ -58,18 +58,12 @@ internal static class Numbering
         _ => PdfPageLabelStyle.Arabic,
     };
 
-    // Bijective base 26, as in spreadsheets: 26 is z, 27 is aa.
+    // ISO 32000-2 12.4.2 (Table 159): 1 to 26 is a to z, 27 to 52 is aa to zz, 53 to 78 is aaa to zzz.
     private static string Letters(long n, char a)
     {
-        var sb = new StringBuilder();
-        while (n > 0)
-        {
-            n--;
-            sb.Insert(0, (char)(a + (int)(n % 26)));
-            n /= 26;
-        }
-
-        return sb.ToString();
+        long repeat = ((n - 1) / 26) + 1;
+        char c = (char)(a + (int)((n - 1) % 26));
+        return new string(c, (int)Math.Min(repeat, 100_000));
     }
 
     private static string Roman(int n)

@@ -551,6 +551,7 @@ public sealed class Text : Element
         if (FontName is null && d.Families is { Length: > 0 } fam)
         {
             FontName = fam[0];
+            PageFamilies = fam.Length > 1 ? fam : null;
         }
         _weight ??= d.Weight;
         _italic ??= d.Italic;
@@ -566,6 +567,9 @@ public sealed class Text : Element
 
     // Underline, strike, letter spacing and features of a text without spans, which has no span style to carry them. Set only from a page default.
     internal bool PageUnderline;
+
+    // The whole family list of a page default for a text with no family of its own: the first is FontName, the others are fallbacks.
+    internal string[]? PageFamilies;
     internal bool PageStrike;
     internal double PageLetterSpacing;
     internal IReadOnlyList<TextFeature>? PageFeatures;

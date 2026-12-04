@@ -685,15 +685,19 @@ public sealed class TextDescriptor : TextFormatDescriptor<TextDescriptor>
 
     private void AddTextRun(List<RowItem> items, int from, int to)
     {
-        // Trim the spaces at the edges of the run, remembering how wide they were.
+        // Trim the spaces at the edges of the run, remembering how many there were and in which style, so the gap is measured as the text's own spaces.
         var segs = new List<(string? Text, SpanFormat Format, int Kind)>(_segments.GetRange(from, to - from));
-        double lead = 0;
-        double trail = 0;
+        List<(int Count, SpanFormat Format)> lead = [];
+        List<(int Count, SpanFormat Format)> trail = [];
         while (segs.Count > 0)
         {
             string s = segs[0].Text!;
             string trimmed = s.TrimStart(' ');
-            lead += (s.Length - trimmed.Length) * SpaceWidth(segs[0].Format);
+            if (s.Length > trimmed.Length)
+            {
+                lead.Add((s.Length - trimmed.Length, segs[0].Format));
+            }
+
             if (trimmed.Length > 0)
             {
                 segs[0] = (trimmed, segs[0].Format, 0);
@@ -708,7 +712,11 @@ public sealed class TextDescriptor : TextFormatDescriptor<TextDescriptor>
             int last = segs.Count - 1;
             string s = segs[last].Text!;
             string trimmed = s.TrimEnd(' ');
-            trail += (s.Length - trimmed.Length) * SpaceWidth(segs[last].Format);
+            if (s.Length > trimmed.Length)
+            {
+                trail.Insert(0, (s.Length - trimmed.Length, segs[last].Format));
+            }
+
             if (trimmed.Length > 0)
             {
                 segs[last] = (trimmed, segs[last].Format, 0);
@@ -718,23 +726,33 @@ public sealed class TextDescriptor : TextFormatDescriptor<TextDescriptor>
             segs.RemoveAt(last);
         }
 
-        if (lead > 0 || (segs.Count == 0 && trail > 0))
+        if (lead.Count > 0 || (segs.Count == 0 && trail.Count > 0))
         {
-            items.Add(RowItem.Constant(lead + (segs.Count == 0 ? trail : 0), new Spacer()));
+            lead.AddRange(segs.Count == 0 ? trail : []);
+            items.Add(new RowItem(Gap(lead)));
         }
 
         if (segs.Count > 0)
         {
             items.Add(new RowItem(BuildText(segs, 0, segs.Count)));
-            if (trail > 0)
+            if (trail.Count > 0)
             {
-                items.Add(RowItem.Constant(trail, new Spacer()));
+                items.Add(new RowItem(Gap(trail)));
             }
         }
     }
 
-    // Liberation Sans, Times and Helvetica spaces are 0.278 to 0.25 em; the gap only has to look like a space.
-    private double SpaceWidth(SpanFormat f) => 0.278 * (Merge(f).Size ?? 11);
+    // The width of a space is the text font's own, measured when the gap is laid out: a probe pair of texts that differ by one space.
+    private SpaceGap Gap(List<(int Count, SpanFormat Format)> pieces)
+    {
+        var parts = new List<(int Count, Text Narrow, Text Wide)>();
+        foreach ((int count, SpanFormat format) in pieces)
+        {
+            parts.Add((count, BuildText([("xx", format, 0)], 0, 1), BuildText([("x x", format, 0)], 0, 1)));
+        }
+
+        return new SpaceGap { Parts = parts };
+    }
 }
 
 /// <summary>The style of one span of text. Returned by <see cref="TextDescriptor.Span(string)"/>; unset settings come from the text's own.</summary>

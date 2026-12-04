@@ -150,7 +150,11 @@ public sealed class Heading : SingleChildElement
     internal override void DrawCore(in DrawContext d, Placed p)
     {
         TocState.DefineTarget(d, p);
+        // The language of the heading's words, also when it is set on a box inside the heading.
+        string? outer = d.Ctx.Tag.Language;
+        d.Ctx.Tag.Language = InnerLanguage(p) ?? outer;
         TagScope scope = d.Ctx.Tag.Open(this, p.Continued, p.Continues, Types[Math.Clamp(Level, 1, 6) - 1]);
+        d.Ctx.Tag.Language = outer;
         DrawChildren(d, p);
         d.Ctx.Tag.Close(scope);
         d.Ctx.Tag.FlushDestinations();

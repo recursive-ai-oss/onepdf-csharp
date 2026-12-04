@@ -646,9 +646,21 @@ public sealed partial class ShapedParagraph
             double d = Math.Abs(m.Descender) * sc;
             double gap = Math.Max(0, m.LineGap) * sc;
             double total = f.Style.LineHeight is { } lh ? lh * f.Style.Size : a + d + gap;
-            double half = (total - (a + d)) / 2;
-            double asc = a + half;
-            double desc = d + half;
+
+            // A fixed line height is the height of the line box of the text's own size. A synthesized superscript or subscript is smaller, and
+            // centring a box of that height on its small font would push the descent below the line's: its box is the one of the full-size font.
+            double ba = a;
+            double bd = d;
+            if (f.Style.LineHeight is not null && f.Synthesized)
+            {
+                double full = f.Style.Size / f.Face.UnitsPerEm;
+                ba = m.Ascender * full;
+                bd = Math.Abs(m.Descender) * full;
+            }
+
+            double half = (total - (ba + bd)) / 2;
+            double asc = ba + half;
+            double desc = bd + half;
             if (f.Style.LineHeight is null)
             {
                 asc += Math.Max(f.Rise, 0);
