@@ -122,6 +122,7 @@ ISO 19005-2 6.2.4.3 ties the device spaces to the output intent:
 - DeviceRGB needs an RGB intent. OnePDF's intent is RGB, so DeviceRGB is fine.
 - DeviceGray needs any intent (an RGB intent is fine).
 - DeviceCMYK needs a CMYK intent. A plain save has no CMYK profile, so CMYK content is a violation there. An existing document that already carries a CMYK `GTS_PDFA1` intent keeps it, and then DeviceRGB is the violation. The converter generates a CMYK profile (below).
+- A page thumbnail (`/Thumb`) and the `/SMask` of an image are not painted colour: their `/ColorSpace` (a thumbnail's device space, a soft mask's DeviceGray) is not a use of a device space. A font named only in the AcroForm `/DR` is not checked either, until a page or appearance stream uses it.
 - ICCBased, CalRGB, Lab, Separation, DeviceN and Indexed spaces are not device spaces; ICC profile headers are checked (class, colour space, version below 5), spot colourant consistency is not.
 - A `DefaultRGB`, `DefaultGray` or `DefaultCMYK` entry (an ICC-based, Cal or Lab space) stands in for the intent only when every resource dictionary of the file carries it and no content stream that paints in the space lacks resources; one dictionary without it, or DeviceCMYK as the process space of a DeviceN space, brings the violation back. The converter writes the defaults into every resource dictionary where the intent does not cover a space the file uses (also into dictionaries it creates while preparing the file).
 
@@ -144,7 +145,7 @@ Checked by `CheckPdfA` and again, after the repairs, by every PDF/A save. Clause
 | 6.1.2, 6.1.3 | Header version 1.0 to 1.7 (when reading a file); `/ID` present (when reading); no `/Encrypt`. |
 | 6.1.7 | No `/F`, `/FFilter`, `/FDecodeParms` in a stream; filters are the standard ones, not LZW, `Crypt` only with `Identity`; content streams that cannot be decoded. |
 | 6.1.10 | Inline images: no LZW or Crypt. |
-| 6.1.12 | Permissions dictionary only `UR3` and `DocMDP`. |
+| 6.1.12 | Permissions dictionary only `UR3` and `DocMDP`; a signature reference dictionary (a signature field's `/V` or the `/Perms` signatures) has none of `/DigestLocation`, `/DigestMethod` or `/DigestValue`. |
 | 6.1.13 | Integers beyond 32 bits, reals out of range, strings over 32767 bytes, names over 127 bytes, more than 8,388,607 objects, `q` nesting deeper than 28, page boxes smaller than 3 or larger than 14400 units. |
 | 6.2.2 | Operators not defined in ISO 32000-1; form XObjects and patterns that use resources without a `/Resources` of their own. |
 | 6.2.3, 6.2.4.2 | Output intent profile header (class prtr or mntr, RGB, CMYK or GRAY, version below 5), several intents naming different profiles; ICCBased profile headers. |

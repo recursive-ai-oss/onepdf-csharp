@@ -19,6 +19,9 @@ public class ProducerFixTests
         { "aaaaaa aaaa aaaa a aaa aaaaaa", 36, "aaaaaa|aaaa|aaaa a|aaa|aaaaaa" },
         { "aaa aa-a aaaa aa", 36, "aaa|aa-|a aaaa|aa" },
         { "a aaaaaa aaa aaaa aa aa-aaaaaaa", 42, "a|aaaaaa|aaa|aaaa aa|aa-|aaaaaaa" },
+        { "a aa\u00ADaaaa aaa\u00ADaaaa", 36, "a|aaaaaa|aaa~|aaaa" },
+        { "aaaaaaa\u00ADaaa aaaaaa aaaaaaaa-aaaa", 60, "aaaaaaaaaa|aaaaaa|aaaaaaaa-|aaaa" },
+        { "aaaaa\u00ADaaaa aa aa\u00ADaaa aa aaa aaa aaaaaa a a", 42, "aaaaa~|aaaa aa|aa~|aaa aa|aaa aaa|aaaaaa|a a" },
     };
 
     [Theory]
@@ -34,7 +37,12 @@ public class ProducerFixTests
         var lines = new List<string>();
         for (int i = 0; i < l.Lines.Count; i++)
         {
-            lines.Add(ParaKit.LineText(l, i).TrimEnd());
+            // A soft hyphen the line did not end at is not drawn; it stays in the text slice.
+            lines.Add(ParaKit.LineText(l, i).Replace("\u00AD", "").TrimEnd());
+            if (l.Lines[i].EndsWithHyphen)
+            {
+                lines[^1] += "~"; // the line ends in a hyphen the text does not have
+            }
         }
 
         Assert.Equal(expected, string.Join('|', lines));
