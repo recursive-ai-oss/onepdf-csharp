@@ -751,14 +751,14 @@ public class FacadeTests
         body.Items.Add(new Box { Width = 64, Height = 64, Child = new Image { Jpeg = jpeg, Fit = ImageFit.Contain, AltText = "Square" } });
         body.Items.Add(new Link { Uri = "https://example.com/", Child = new Text { Content = "The end", Size = 12 } });
 
-        double space = 0.278 * 9;
+        SpaceGap Space() => new() { Parts = [(1, new Text { Content = "xx", Size = 9 }, new Text { Content = "x x", Size = 9 })] };
         var footerRow = new Row { Compact = true };
         footerRow.Items.Add(new RowItem(new Text { Content = "Page", Size = 9 }));
-        footerRow.Items.Add(RowItem.Constant(space, new Spacer()));
+        footerRow.Items.Add(new RowItem(Space()));
         footerRow.Items.Add(new RowItem(new PageNumber { Size = 9 }));
-        footerRow.Items.Add(RowItem.Constant(space, new Spacer()));
+        footerRow.Items.Add(new RowItem(Space()));
         footerRow.Items.Add(new RowItem(new Text { Content = "of", Size = 9 }));
-        footerRow.Items.Add(RowItem.Constant(space, new Spacer()));
+        footerRow.Items.Add(new RowItem(Space()));
         footerRow.Items.Add(new RowItem(new PageNumber { Size = 9, Kind = PageNumberKind.DocumentTotal }));
 
         var doc = new LayoutDocument { Title = "Report", Language = "en" };

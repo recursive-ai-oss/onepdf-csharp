@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- PDF/A conversion: a file that had no XMP packet now lists `MetadataWritten` among the changes, as the packet is written. A simple font whose embedded CFF program was labelled `CIDFontType0C` (or the reverse) is relabelled to match its font kind (ISO 19005-2 6.2.11.4.1). Level U conversion maps a Type 3 glyph whose name carries no character to a private-use code, so the `/ToUnicode` map is complete (6.2.11.7). A JPEG 2000 image without its signature box or JP2 Header box is refused instead of passing the check (6.2.8.3).
+- PDF/A check: a signature reference dictionary with `/DigestMethod`, `/DigestValue` or `/DigestLocation` is reported (ISO 19005-2 6.1.12). Fonts named only in the AcroForm `/DR` are not checked as used fonts; a Type 1, MMType1 or Type 3 font whose `/Differences` names are all in the Adobe Glyph List needs no `/ToUnicode` even when it is not marked symbolic; the `/ColorSpace` of a page thumbnail or of an image's `/SMask` is no longer reported as a use of a device colour space without an output intent (6.2.4.3).
+- Substitute fonts: a Symbol or ZapfDingbats stand-in is reached through the Unicode of the glyph, not through the Latin cmap with the code, so Greek and math glyphs are drawn instead of the Latin letter of the same code. The documentation of `EmbeddingRights` now states the OS/2 `fsType` rule for versions 0 to 2 (the least restrictive bit wins).
+- Tagging: an element with neither content nor children is reported as a warning. A Form XObject whose several text objects all belong to one element is wrapped whole at its `Do` and no longer warns about having several owners.
+- Layout: Knuth-Plass breaking's last-resort pass counts a line with nothing to stretch as badness 10000 and no longer adds emergency stretch, so it returns the cheapest set of breaks. Lowercase and uppercase list letters repeat after `z` as page labels do (`aa`, `bb`, ..., `zz`, `aaa`), where they used to continue as `aa`, `ab`. Table of contents entries skip headings inside tables. A fixed line height keeps its line box when a synthesized superscript or subscript is in the line. A space before a page number in a wrapping text has the width of the text's own space. `Language` set on an element is used by a figure's tags and by a heading inside it. A `DefaultTextStyle` family list names fallbacks as it does on a text.
+
 ## [1.26.0] - 2026-12-03
 
 ### Added
