@@ -31,6 +31,13 @@ internal static class XrefWriter
     public static void WriteTable(ByteSink sink, List<(int Num, XrefEntry E)> entries)
     {
         sink.Ascii("xref\n");
+        if (entries.Count == 0)
+        {
+            // A section holds at least one subsection (ISO 32000-2 7.5.4): an update that changed no object lists the head of the free list.
+            sink.Ascii("0 1\n0000000000 65535 f \n");
+            return;
+        }
+
         int at = 0;
         foreach ((int first, int count) in Runs(entries))
         {

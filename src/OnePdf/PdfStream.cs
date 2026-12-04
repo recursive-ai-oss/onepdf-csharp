@@ -101,9 +101,15 @@ public sealed class PdfStream : PdfObject
         _ => name,
     };
 
-    /// <summary>The stream's bytes exactly as stored (still filtered). Empty for external streams. Do not modify.</summary>
+    /// <summary>
+    /// The stream's stored bytes (still filtered) with the document's encryption removed: for an encrypted file these are the bytes the
+    /// writer stored before encrypting, for RC4 and AES alike (ISO 32000-2 7.6.3). Empty for external streams. Do not modify.
+    /// </summary>
     /// <exception cref="PdfLimitException">The stream is larger than <see cref="PdfLimits.MaxDecodedStreamBytes"/>.</exception>
-    public ReadOnlyMemory<byte> GetRawBytes()
+    public ReadOnlyMemory<byte> GetRawBytes() => GetStoredBytes(FilterNames);
+
+    /// <summary>The bytes as they lie in the file, encrypted when the document is. Empty for external streams.</summary>
+    internal ReadOnlyMemory<byte> GetFileBytes()
     {
         if (_memory is not null)
         {
@@ -166,7 +172,7 @@ public sealed class PdfStream : PdfObject
     internal ReadOnlyMemory<byte> GetStoredBytes(IReadOnlyList<string> filters, out DecryptIssues issues)
     {
         issues = DecryptIssues.None;
-        ReadOnlyMemory<byte> raw = GetRawBytes();
+        ReadOnlyMemory<byte> raw = GetFileBytes();
         if (raw.Length > 0 && _memory is null && Reference is { } self && !IsExternal)
         {
             raw = _resolver.Doc.DecryptStreamData(this, raw, self, filters, out issues);

@@ -206,7 +206,7 @@ public class ConformanceNoLossTests
         {
             PdfStream? fontFile = d.Pages[0].Resources.GetDictionary("Font")?.GetDictionary("F1")?.GetDictionary("FontDescriptor")?.GetStream("FontFile2");
             Assert.NotNull(fontFile);
-            stored = fontFile.GetRawBytes().ToArray();
+            stored = fontFile.GetFileBytes().ToArray(); // as written in the file, encrypted
         }
 
         int at = enc.AsSpan().IndexOf(stored);

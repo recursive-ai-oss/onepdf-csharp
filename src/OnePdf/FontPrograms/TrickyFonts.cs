@@ -21,7 +21,8 @@ namespace OnePdf.FontPrograms;
 /// <c>prep</c> 0x13A42602, <c>cvt </c> 0x11E5EAD4). This covers subsets whose <c>name</c> table was removed or renamed.</item>
 /// </list>
 /// <para>
-/// The programs only run when the font has an <c>fpgm</c> or <c>prep</c> table, and failures fall back to the plain outline
+/// A subset may have dropped <c>fpgm</c>, <c>prep</c> and <c>cvt </c>; the glyphs' own programs still run then, with empty font programs.
+/// Failures fall back to the plain outline
 /// (<see cref="SfntFont.GlyphProgramFailure"/>).
 /// </para>
 /// </remarks>
@@ -43,11 +44,6 @@ internal static class TrickyFonts
     /// <summary>True when the tables identify one of the fonts described above.</summary>
     public static bool IsTricky(Dictionary<uint, ReadOnlyMemory<byte>> tables)
     {
-        if (!tables.ContainsKey(Be.Tag("fpgm")) && !tables.ContainsKey(Be.Tag("prep")))
-        {
-            return false;
-        }
-
         if (tables.TryGetValue(Be.Tag("name"), out ReadOnlyMemory<byte> name) && NameMatches(name))
         {
             return true;

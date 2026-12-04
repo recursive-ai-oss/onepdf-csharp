@@ -976,6 +976,7 @@ internal sealed partial class ContentInterpreter
             return;
         }
 
+        space = DefaultSpaceFor(space);
         PdfColor c = ColorOps.ToColor(space, _a.AsSpan(0, n));
         if (fill)
         {
@@ -987,6 +988,48 @@ internal sealed partial class ContentInterpreter
             _g.StrokeCs = space;
             _g.Stroke = c;
         }
+    }
+
+    private PdfDictionary? _defaultsFor;
+    private readonly PdfColorSpace?[] _defaults = new PdfColorSpace?[3];
+
+    /// <summary>
+    /// ISO 32000-2 8.6.5.6: when a device space is selected, the resource entry DefaultGray, DefaultRGB or DefaultCMYK, if present, is the
+    /// space used instead. An entry whose component count differs, or that is a Pattern space, is ignored.
+    /// </summary>
+    private PdfColorSpace DefaultSpaceFor(PdfColorSpace space)
+    {
+        int slot = space.Kind switch
+        {
+            PdfColorSpaceKind.DeviceGray => 0,
+            PdfColorSpaceKind.DeviceRgb => 1,
+            PdfColorSpaceKind.DeviceCmyk => 2,
+            _ => -1,
+        };
+        if (slot < 0 || _res is null)
+        {
+            return space;
+        }
+
+        if (!ReferenceEquals(_defaultsFor, _res))
+        {
+            _defaultsFor = _res;
+            PdfDictionary? table = _res.GetDictionary("ColorSpace");
+            string[] names = ["DefaultGray", "DefaultRGB", "DefaultCMYK"];
+            for (int i = 0; i < 3; i++)
+            {
+                PdfColorSpace? found = null;
+                if (table is not null && table.Get(names[i]) is { } entry)
+                {
+                    found = ColorSpaceResolver.Resolve(_doc, entry, _res);
+                }
+
+                _defaults[i] = found;
+            }
+        }
+
+        PdfColorSpace? def = _defaults[slot];
+        return def is not null && def.Kind != PdfColorSpaceKind.Pattern && def.ComponentCount == space.ComponentCount ? def : space;
     }
 
     private void SetColorSpace(ContentOp op, bool fill)
@@ -1005,6 +1048,7 @@ internal sealed partial class ContentInterpreter
             return;
         }
 
+        def = DefaultSpaceFor(def);
         PdfColor initial = ColorOps.Initial(def);
         if (fill)
         {

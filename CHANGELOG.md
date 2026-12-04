@@ -4,6 +4,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- `PdfStream.GetRawBytes` returned the AES ciphertext (initialisation vector and padding included) for a stream in an AES-encrypted file, because it read the bytes as they lie in the file. It now returns the stored (still filtered) bytes with the encryption removed, for RC4 and AES alike, as its description for other files always said. `GetDecodedBytes` and everything built on it were not affected. **Code that took raw bytes from an encrypted file with 1.0.0 through 1.26.0 got ciphertext (AES) and should read them again.**
+- A number with a second decimal point or a minus after its digits was read as one number with the extra digits joined on (`1.2.3` as 1.23, `5-3` as 53); the rest after the stray character is now ignored, so they read as 1.2 and 5, as `docs/repair.md` says. The smallest 64-bit integer, -9223372036854775808, was read as a real and is now an integer.
+- `PdfDate.TryParse` accepted a seconds field up to 99 (read as 59); only 00 to 60 are accepted now (ISO 32000-2 7.9.4), 60 still becomes 59.
+- `PdfDocument.GetNamedDestination` did not find a name that `NamedDestinationNames` listed when the name-tree key was written as UTF-16 (or contained non-ASCII text), because it looked the name up as UTF-8 bytes. A GoToR or GoToE action whose `/D` is a name or string now reports a `PdfAction.Destination` carrying that name with `IsRemotePage` true, instead of none (ISO 32000-2 12.6.4.3).
+- CCITTFaxDecode, Group 3 with `/EncodedByteAlign true`: the return-to-control code (six EOLs, each preceded by fill bits so that it ends on a byte boundary) was read as five more blank rows. It now ends the data.
+- `SaveIncremental` on a document with no changes wrote a cross-reference section with no subsection (`xref` straight into `trailer`), which ISO 32000-2 7.5.4 does not allow and which qpdf treats as damage. It now lists the free-list head, so the section is valid.
+- Interpreter: the `DefaultGray`, `DefaultRGB` and `DefaultCMYK` entries of a resource dictionary were ignored. When `g`, `rg`, `k`, `G`, `RG`, `K` or `cs`/`CS` with a device space select a colour, the entry for that device space is now used as the colour space (ISO 32000-2 8.6.5.6), if its component count matches. Images that use a device space are not remapped yet.
+- A TrueType font recognised as MingLiU, PMingLiU or DFKai-SB by its name table, whose subset dropped `fpgm`, `prep` and `cvt `, was drawn with the stored component offsets of its composite glyphs, because its glyph programs only ran when one of those tables was present. They now run with empty font programs.
+- Generated check box and radio button appearances: a `/MK /CA` such as `(3)` is a ZapfDingbats string, so its characters are font codes, but the code was looked up as Unicode and nothing was drawn (an Info diagnostic said the character was not in the font). The glyph of the code is now drawn.
+- `docs/text-layout.md` described the glyphs of a replaced `/ActualText` span after the first as keeping their own geometry; extraction has always given them zero advance at the first glyph's origin, so the first glyph's box covers the span and the words stay whole. The description now says so.
+
 ## [1.26.0] - 2026-12-03
 
 ### Added

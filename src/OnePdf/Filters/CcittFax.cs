@@ -323,9 +323,10 @@ internal static class CcittFax
                         continue;
                     }
 
-                    if (eols == 0 && (eolRequired || k > 0) && bits.Peek(11) == 0 && bits.Left > 12)
+                    if (((eols == 0 && (eolRequired || k > 0)) || (eols > 0 && byteAlign)) && bits.Peek(11) == 0 && bits.Left > 12)
                     {
-                        // Fill zeros before an EOL.
+                        // Fill zeros before an EOL. With byte-aligned rows, after an EOL they pad the next one to a byte boundary, which is how the six EOLs of a
+                        // return-to-control code are written (ITU-T T.4 4.1.4); eleven zeros never occur in image data.
                         bits.Skip(1);
                         continue;
                     }
