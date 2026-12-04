@@ -346,6 +346,18 @@ LayoutDocument.Compose(doc =>
 
 See the [layout guide](https://github.com/recursive-ai-oss/onepdf-csharp/blob/main/docs/layout.md), and [Migrating from QuestPDF](https://github.com/recursive-ai-oss/onepdf-csharp/blob/main/docs/migrating-from-questpdf.md) if you know a library of that style.
 
+## PDF to HTML and HTML to PDF
+
+Conversion in both directions lives in a separate package, [OnePdf.Html](https://github.com/recursive-ai-oss/onepdf-html-csharp)
+(`RecursiveAI.OnePdf.Html`), built on OnePDF. PDF to HTML writes semantic, reflowing HTML (headings, paragraphs, lists, tables,
+figures, links, from the tags or from the layout) or fixed-layout HTML that looks like the page, with selectable text; an optional
+OCR package reads scanned pages. HTML to PDF (`RecursiveAI.OnePdf.Html.Render`) renders HTML and CSS to tagged PDF. The
+`onepdf-html` command-line tool does both.
+
+```sh
+dotnet add package RecursiveAI.OnePdf.Html
+```
+
 ## Security
 
 **OnePDF never runs code or touches the network.** JavaScript, actions and URIs in a document are data that you can read, never
@@ -361,7 +373,7 @@ local system fonts. The code is safe C# with no `unsafe`, `Unsafe.*` or `MemoryM
 - **It does not render pixels.** OnePDF resolves a page into drawing calls; a 2D engine paints them. Rasterizing lives in a
   separate package, `RecursiveAI.OneImage.Pdf`, built on [OneImage](https://github.com/recursive-ai-oss/oneimage-csharp); it
   implements OnePDF's device and registers PDF as an image format. OnePDF has no imaging dependency.
-- **No OCR.** Scanned pages without a text layer give no text.
+- **No OCR.** Scanned pages without a text layer give no text (OnePdf.Html's OCR package reads them).
 - **Missing annotation appearances are generated** for form fields and simple markup only (see [appearance generation](https://github.com/recursive-ai-oss/onepdf-csharp/blob/main/docs/appearance-generation.md)); other annotation types without one draw nothing and record a diagnostic.
 - **Public-key encryption** is not supported yet. Encrypted files need the standard handler and the BCL's AES, which
   browser WebAssembly lacks (those files fail with a typed error there).
