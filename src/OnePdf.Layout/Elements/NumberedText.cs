@@ -112,3 +112,34 @@ internal sealed class PageNumberSlot : Element
         number.Element.Draw(d, number);
     }
 }
+
+/// <summary>
+/// The width of spaces at the edge of a piece of a text that holds page numbers: a trailing space has no width in a text, so the row of pieces
+/// carries it as a gap. Each space is as wide as the space of the font and size of the text beside it, as it is when the text is one paragraph.
+/// </summary>
+internal sealed class SpaceGap : Element
+{
+    /// <summary>Per run of spaces: how many, and two texts of the same style that differ by exactly one space.</summary>
+    public required List<(int Count, Text Narrow, Text Wide)> Parts { get; init; }
+
+    internal override void PushChildren(Stack<Element> into)
+    {
+        foreach ((int _, Text narrow, Text wide) in Parts)
+        {
+            into.Push(narrow);
+            into.Push(wide);
+        }
+    }
+
+    internal override FlowFit LayoutCore(LayoutContext ctx, in Constraint c, object? resume)
+    {
+        double width = 0;
+        foreach ((int count, Text narrow, Text wide) in Parts)
+        {
+            double one = ctx.Text.Prepare(wide, 1e6, ctx).NaturalWidth - ctx.Text.Prepare(narrow, 1e6, ctx).NaturalWidth;
+            width += count * Math.Max(0, one);
+        }
+
+        return FlowFit.Complete(0, new Placed(this, 0, 0, width, 0));
+    }
+}

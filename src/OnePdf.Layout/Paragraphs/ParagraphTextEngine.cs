@@ -120,7 +120,7 @@ internal sealed class ParagraphTextEngine : ITextEngine
 
         var style = new TextStyle
         {
-            Families = text.FontName is null ? [] : [text.FontName],
+            Families = text.PageFamilies ?? (text.FontName is null ? [] : [text.FontName]),
             Size = text.Size,
             Color = text.Color,
             Palette = text.Palette,
@@ -476,6 +476,7 @@ internal sealed class Host(DrawContext frame) : IInlineHost
 internal readonly struct TextKey(Text t) : IEquatable<TextKey>
 {
     private readonly string? _font = t.FontName;
+    private readonly string[]? _pageFamilies = t.PageFamilies;
     private readonly double _size = t.Size;
     private readonly LayoutColor _color = t.Color;
     private readonly ColorPalette? _palette = t.Palette;
@@ -502,7 +503,7 @@ internal readonly struct TextKey(Text t) : IEquatable<TextKey>
             return false;
         }
 
-        bool family = t.FontName is null ? s.Families.Count == 0 : s.Families.Count == 1 && string.Equals(s.Families[0], t.FontName, StringComparison.Ordinal);
+        bool family = t.PageFamilies is null && (t.FontName is null ? s.Families.Count == 0 : s.Families.Count == 1 && string.Equals(s.Families[0], t.FontName, StringComparison.Ordinal));
         return family && s.Link is null && s.Position == ScriptPosition.Normal && s.Width == 5
             && s.Size.Equals(t.Size) && s.Color.Equals(t.Color) && s.Palette == t.Palette && s.Weight == t.Weight && s.Italic == t.Italic
             && s.LineHeight == t.LineSpacing && string.Equals(s.Language, t.Language, StringComparison.Ordinal)
@@ -511,11 +512,14 @@ internal readonly struct TextKey(Text t) : IEquatable<TextKey>
     }
 
     public bool Equals(TextKey o) =>
-        string.Equals(_font, o._font, StringComparison.Ordinal) && _size.Equals(o._size) && _color.Equals(o._color) && _palette.Equals(o._palette)
+        string.Equals(_font, o._font, StringComparison.Ordinal) && SameFamilies(_pageFamilies, o._pageFamilies) && _size.Equals(o._size) && _color.Equals(o._color) && _palette.Equals(o._palette)
         && _weight == o._weight && _italic == o._italic && _lineSpacing.Equals(o._lineSpacing) && string.Equals(_language, o._language, StringComparison.Ordinal)
         && _alignment == o._alignment && _justify == o._justify && _indent.Equals(o._indent)
         && _underline == o._underline && _strike == o._strike && _letterSpacing.Equals(o._letterSpacing) && FeaturesEqual(_features, o._features)
         && _hasSpan == o._hasSpan && StyleEquals(_spanStyle, o._spanStyle);
+
+    private static bool SameFamilies(string[]? a, string[]? b) =>
+        a is null || b is null ? a is null && b is null : a.AsSpan().SequenceEqual(b);
 
     // Two feature lists shape alike when each tag ends up with the same value (a later entry replaces an earlier one) and a feature set to what
     // the shaper does anyway is the same as none. Compared in place: this runs for every text that repeats.

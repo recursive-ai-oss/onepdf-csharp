@@ -51,6 +51,8 @@ doc.Save("out.pdf", new PdfSaveOptions { PdfUA = new PdfUAOptions() });   // or 
 
 `PdfTagOptions.Customize` is called for every element the happy path creates (including `L`, `LI`, `Lbl`, `LBody`, `TR`, `TH`, `TD` and `Link`) with the block it came from and before it gets children. Use it to set `Alt`, `Lang`, `ActualText`, `Scope`, `RowSpan` or `ColSpan`. Elements made for `Figures` have no block and do not go through the hook; set their text in the `PdfTagFigure`.
 
+An element that ends up with neither content nor children (every reference it held was claimed by another element, or it never had any) is written and noted in `Warnings` ("A P element has neither content nor children."): a PDF/UA check would call it an empty element.
+
 Limits of the happy path, by design: one role per block (a block that holds a heading and a paragraph has to be tagged with the plan API, which can reference lines and words), a table row is a line of the block, and spans are not guessed. The result of `Tag` is the `PdfTaggingResult` of `ApplyTagging`, with the plan's warnings in front.
 
 ## The plan API

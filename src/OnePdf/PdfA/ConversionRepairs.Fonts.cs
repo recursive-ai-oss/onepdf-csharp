@@ -122,7 +122,7 @@ internal sealed partial class ConversionRepairs
         bool openType = h[..4].SequenceEqual("OTTO"u8);
         string? current = file.Dictionary.GetName("Subtype");
         string wanted = openType ? "OpenType" : cidFont ? "CIDFontType0C" : "Type1C";
-        if (current is "OpenType" == openType && current is "Type1C" or "CIDFontType0C" or "OpenType")
+        if (current == wanted)
         {
             return;
         }

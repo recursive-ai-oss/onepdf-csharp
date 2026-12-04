@@ -360,6 +360,7 @@ internal sealed partial class ConversionRepairs
         TrimToUnicodeTails();
         var options = new PdfToUnicodeOptions
         {
+            IncludeType3 = true,
             CodeToText = code => char.ConvertFromUtf32(0xE000 + (int)((uint)code.Code % 0x1800u)),
         };
         PdfToUnicodeReport report = _doc.AddMissingToUnicode(options, _ct);
@@ -383,7 +384,14 @@ internal sealed partial class ConversionRepairs
     public void RebuildMetadata()
     {
         PdfStream? current = _doc.Catalog.GetStream("Metadata");
-        if (current is null || current.FindUnreadableReason(_ct) is not null)
+        if (current is null)
+        {
+            // The preparer writes the packet; the change is recorded here so a file that had none reports it as well.
+            _log.Add(PdfAChangeKind.MetadataWritten, "An XMP packet was written from the Info dictionary (the file had none).");
+            return;
+        }
+
+        if (current.FindUnreadableReason(_ct) is not null)
         {
             return;
         }

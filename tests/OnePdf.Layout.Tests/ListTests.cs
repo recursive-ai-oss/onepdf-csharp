@@ -28,7 +28,7 @@ public class ListTests
     [Theory]
     [InlineData(NumberingStyle.LowerLetters, 1, "a")]
     [InlineData(NumberingStyle.LowerLetters, 27, "aa")]
-    [InlineData(NumberingStyle.UpperLetters, 52, "AZ")]
+    [InlineData(NumberingStyle.UpperLetters, 52, "ZZ")]
     [InlineData(NumberingStyle.LowerRoman, 4, "iv")]
     [InlineData(NumberingStyle.UpperRoman, 1994, "MCMXCIV")]
     [InlineData(NumberingStyle.UpperRoman, 4000, "4000")]

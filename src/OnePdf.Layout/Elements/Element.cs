@@ -615,7 +615,11 @@ public abstract class Element
         }
         else if ((AltText is not null && AltTextIsFigure) || FigureByDefault)
         {
+            // The alternate text is in the language of the content it describes (ISO 32000-2 14.9.2.2), also when the language is set on a box inside.
+            string? outer = tag.Language;
+            tag.Language = InnerLanguage(p) ?? outer;
             figure = tag.Open(this, p.Continued, p.Continues, "Figure", FigureAltText);
+            tag.Language = outer;
         }
 
         DrawCore(d, p);
@@ -628,6 +632,28 @@ public abstract class Element
             DebugOverlay.Draw(d, p);
             tag.EndArtifact(d.B, began);
         }
+    }
+
+    /// <summary>The language set on the boxes directly inside a placed element (<c>Heading(1).Language("fr")</c> puts the language on a box inside the heading), or null.</summary>
+    internal static string? InnerLanguage(Placed p)
+    {
+        Placed cur = p;
+        for (int depth = 0; depth < 16; depth++)
+        {
+            if (cur.Children.Count != 1 || cur.Children[0].Element is not Box inner)
+            {
+                return null;
+            }
+
+            if (inner.Language is { Length: > 0 } language)
+            {
+                return language;
+            }
+
+            cur = cur.Children[0];
+        }
+
+        return null;
     }
 
     internal abstract FlowFit LayoutCore(LayoutContext ctx, in Constraint c, object? resume);

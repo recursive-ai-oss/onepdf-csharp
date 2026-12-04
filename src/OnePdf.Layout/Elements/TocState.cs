@@ -177,6 +177,12 @@ internal sealed class TocState
                 Output.Add(new TocItem(title!, level, pageIndex, label));
             }
 
+            // Headings and entries inside a table (its cells, and the header and footer rows it repeats on every page) are not listed.
+            if (p.Element is Table)
+            {
+                continue;
+            }
+
             for (int i = p.Children.Count - 1; i >= 0; i--)
             {
                 stack.Push(p.Children[i]);

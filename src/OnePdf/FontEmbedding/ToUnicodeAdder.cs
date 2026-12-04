@@ -16,7 +16,7 @@ internal static class ToUnicodeAdder
         foreach (PdfDictionary font in SubstituteEmbedder.CollectFonts(doc, ct))
         {
             string? subtype = font.GetName("Subtype");
-            if (subtype is not ("Type1" or "MMType1" or "TrueType" or "Type0"))
+            if (subtype is not ("Type1" or "MMType1" or "TrueType" or "Type0") && !(options.IncludeType3 && subtype == "Type3"))
             {
                 continue;
             }
@@ -136,6 +136,12 @@ internal static class ToUnicodeAdder
                         unmapped.Add(info);
                     }
                 }
+            }
+
+            if (font.GetName("Subtype") == "Type3" && fromCaller == 0)
+            {
+                add.Clear();
+                rewrite = false;
             }
 
             bool written = (add.Count > 0 || rewrite) && ToUnicodeWriter.Merge(doc, font, add, overrideExisting: false, rewrite);

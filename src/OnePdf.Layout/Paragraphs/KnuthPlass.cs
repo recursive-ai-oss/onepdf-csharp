@@ -8,6 +8,7 @@ public sealed partial class ShapedParagraph
 {
     private const int MaxActive = 4096;
     private const double InfBad = 10000;
+    private const double LastResortCap = 1e9;
     private const double StretchFactor = 0.5;
     private const double ShrinkFactor = 1.0 / 3.0;
     private const double RaggedStretch = 0.25;
@@ -63,7 +64,11 @@ public sealed partial class ShapedParagraph
 
         if (result is null && !problem.Aborted)
         {
-            result = problem.Solve(hasHyphens, double.PositiveInfinity, o.EmergencyStretch, true);
+            // No emergency stretch here, and badness is not capped at 10000 for a line that has spaces to stretch (see Solve): a line with
+            // nothing to stretch counts as r = NoStretch, the worst, so the cheapest set of breaks has the fewest of them, and among
+            // sets that need stretching anyway the one that stretches least wins. Emergency room would make a line without spaces look
+            // cheaper than a line of real spaces.
+            result = problem.Solve(hasHyphens, double.PositiveInfinity, 0, true);
         }
 
         if (result is null)
@@ -281,7 +286,8 @@ public sealed partial class ShapedParagraph
                     }
 
                     ai++;
-                    double bad = last ? 0 : Math.Min(InfBad, 100 * Math.Abs(r) * Math.Abs(r) * Math.Abs(r));
+                    // In the last-resort pass the cap of 10000 is lifted for stretched lines, so lines that are all "as bad as can be" still differ.
+                    double bad = last ? 0 : Math.Min(final && r > 0 ? LastResortCap : InfBad, 100 * Math.Abs(r) * Math.Abs(r) * Math.Abs(r));
                     if (bad > threshold)
                     {
                         continue;

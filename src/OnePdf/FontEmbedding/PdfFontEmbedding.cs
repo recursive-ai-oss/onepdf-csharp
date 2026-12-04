@@ -312,6 +312,9 @@ public sealed class PdfToUnicodeOptions
     /// the caller's statement about what the glyph is.
     /// </summary>
     public Func<PdfUnmappedCode, string?>? CodeToText { get; init; }
+
+    // PDF/A level U conversion: Type 3 fonts get a map too, but only when a shown glyph names no character (ISO 19005-2 6.2.11.7.2 exempts the rest).
+    internal bool IncludeType3 { get; init; }
 }
 
 /// <summary>One font <see cref="PdfDocument.AddMissingToUnicode(CancellationToken)"/> changed or could not fully map.</summary>
