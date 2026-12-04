@@ -546,6 +546,21 @@ internal sealed class PdfAChecker
                 continue;
             }
 
+            // The form's default resources only name fonts for fields to draw with. A font nothing draws with is not checked (ISO 19005-2 6.2.11 is about
+            // fonts used for rendering); one that a page or an appearance stream uses is reached through that resource dictionary and checked there.
+            // A page thumbnail is a preview no page content draws; its device colour space is not a use of colour (veraPDF accepts it, and 6.2.4.3 is about
+            // what the page renders).
+            // An image's /SMask holds opacity samples in DeviceGray (ISO 32000-2 11.6.5.3), not colour that is painted.
+            if (e.Key == "ColorSpace" && it.Key is "Thumb" or "SMask" && stream is not null)
+            {
+                continue;
+            }
+
+            if (e.Key == "Font" && it.Key == "DR" && stream is null && it.Parent?.ContainsKey("Fields") == true)
+            {
+                continue;
+            }
+
             children.Add(e);
         }
 
@@ -627,6 +642,8 @@ internal sealed class PdfAChecker
 
     // ISO 19005-2 6.2.8.3: a JPEG 2000 image does not use the enumerated colour space CIEJab (19). The colour
     // specification box sits inside the JP2 header box (ISO/IEC 15444-1 I.5.3); only that path is read, with every length checked.
+    private static ReadOnlySpan<byte> s_jp2Signature => [0x6A, 0x50, 0x20, 0x20, 0x0D, 0x0A, 0x87, 0x0A];
+
     private void CheckJpx(PdfStream s, int owner, int page)
     {
         ReadOnlyMemory<byte> data;
@@ -646,6 +663,13 @@ internal sealed class PdfAChecker
         }
 
         ReadOnlySpan<byte> span = data.Span;
+        // ISO/IEC 15444-1 I.5.1: the file starts with the 12-byte JPEG 2000 Signature box (length 12, type 'jP  ', content 0D 0A 87 0A).
+        if (span.Length < 12 || System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(span) != 12 || !span.Slice(4, 8).SequenceEqual(s_jp2Signature))
+        {
+            Add("6.2.8.3", "A JPEG 2000 image does not start with the JPEG 2000 Signature box.", owner, page);
+            return;
+        }
+
         int pos = 0, end = span.Length, boxes = 0;
         int headerEnd = -1;
         while (pos + 8 <= end && boxes++ < 64)
@@ -760,6 +784,12 @@ internal sealed class PdfAChecker
             }
 
             pos += (int)len;
+        }
+
+        if (headerEnd < 0 && pos + 8 > end)
+        {
+            // ISO/IEC 15444-1 I.5.3: the JP2 Header box carries the channel count, bit depth and colour specification a PDF/A check reads.
+            Add("6.2.8.3", "A JPEG 2000 image has no JP2 Header box.", owner, page);
         }
     }
 
@@ -1399,7 +1429,7 @@ internal sealed class PdfAChecker
         }
         else
         {
-            CheckFontFileSubtype(fd!, owner, page);
+            CheckFontFileSubtype(fd!, subtype, owner, page);
             if (!f.ContainsKey("FirstChar") || !f.ContainsKey("LastChar") || f.Get("Widths") is not PdfArray w || w.Count != f.GetInt("LastChar") - f.GetInt("FirstChar") + 1)
             {
                 Add("6.2.11.2", $"The font {baseFont} has a missing or wrong-sized /FirstChar, /LastChar or /Widths.", owner, page);
@@ -1434,11 +1464,22 @@ internal sealed class PdfAChecker
     private static bool HasFontFile(PdfDictionary fd) =>
         fd.GetStream("FontFile") is not null || fd.GetStream("FontFile2") is not null || fd.GetStream("FontFile3") is not null;
 
-    private void CheckFontFileSubtype(PdfDictionary fd, int owner, int page)
+    private void CheckFontFileSubtype(PdfDictionary fd, string fontSubtype, int owner, int page)
     {
-        if (fd.GetStream("FontFile3") is { } ff3 && ff3.Dictionary.GetName("Subtype") is not ("Type1C" or "CIDFontType0C" or "OpenType"))
+        if (fd.GetStream("FontFile3") is not { } ff3)
+        {
+            return;
+        }
+
+        string? sub = ff3.Dictionary.GetName("Subtype");
+        if (sub is not ("Type1C" or "CIDFontType0C" or "OpenType"))
         {
             Add("6.2.11.2", "An embedded font program of type FontFile3 has an /Subtype other than Type1C, CIDFontType0C or OpenType.", owner, page);
+        }
+        else if (sub != "OpenType" && ((fontSubtype is "Type1" or "MMType1" && sub != "Type1C") || (fontSubtype == "CIDFontType0" && sub != "CIDFontType0C")))
+        {
+            // ISO 32000-1 9.9, Table 126: Type1C holds a bare CFF program for a simple font, CIDFontType0C one for a CIDFontType0 font; readers look the program up by that name.
+            Add("6.2.11.4.1", $"The FontFile3 subtype {sub} does not belong to a {fontSubtype} font, so the font program is not found.", owner, page);
         }
     }
 
@@ -1491,7 +1532,7 @@ internal sealed class PdfAChecker
         }
         else
         {
-            CheckFontFileSubtype(fd!, owner, page);
+            CheckFontFileSubtype(fd!, cid.GetName("Subtype") ?? string.Empty, owner, page);
         }
 
         if (cid.GetName("Subtype") == "CIDFontType2" && embedded && cid.Get("CIDToGIDMap") is null)
@@ -1683,7 +1724,9 @@ internal sealed class PdfAChecker
                 return;
             }
 
-            if (subtype is "Type1" or "MMType1" or "Type3" && !symbolic && DifferencesInGlyphList(enc as PdfDictionary))
+            // ISO 19005-2 6.2.11.7.2: a Type 1 or Type 3 font whose glyph names are all in the Adobe Glyph List needs no map; the Symbolic flag does not
+            // change that (it only concerns TrueType fonts, whose names come from the cmap).
+            if (subtype is "Type1" or "MMType1" or "Type3" && DifferencesInGlyphList(enc as PdfDictionary))
             {
                 return;
             }
@@ -1805,9 +1848,42 @@ internal sealed class PdfAChecker
             Add("6.4.1", "A widget annotation has an /A or /AA entry.", owner, page);
         }
 
+        if (subtype == "Widget")
+        {
+            PdfDictionary? field = a;
+            for (int depth = 0; field is not null && depth < 32; depth++)
+            {
+                if (field.GetDictionary("V") is { } value)
+                {
+                    CheckSignatureReferences(value, owner, page);
+                    break;
+                }
+
+                field = field.GetDictionary("Parent");
+            }
+        }
+
         if (subtype == "FileAttachment" && _options.Part == PdfAPart.Part2)
         {
             Add("6.8", "A file attachment annotation is present; PDF/A-2 files written by OnePDF carry no embedded files.", owner, page);
+        }
+    }
+
+    // ISO 19005-2 6.1.12: a signature reference dictionary (an entry of the signature's /Reference array) has none of /DigestLocation, /DigestMethod, /DigestValue.
+    private void CheckSignatureReferences(PdfDictionary signature, int owner, int page)
+    {
+        if (signature.Get("Reference") is not PdfArray refs)
+        {
+            return;
+        }
+
+        for (int i = 0; i < refs.Count && i < 64; i++)
+        {
+            if (refs[i] is PdfDictionary r && (r.ContainsKey("DigestLocation") || r.ContainsKey("DigestMethod") || r.ContainsKey("DigestValue")))
+            {
+                Add("6.1.12", "A signature reference dictionary has a /DigestLocation, /DigestMethod or /DigestValue entry.", owner, page);
+                return;
+            }
         }
     }
 
@@ -1917,6 +1993,10 @@ internal sealed class PdfAChecker
                 if (key is not ("UR3" or "DocMDP"))
                 {
                     Add("6.1.12", $"The permissions dictionary has the entry /{key}; only /UR3 and /DocMDP are allowed.", -1, -1);
+                }
+                else if (perms.GetDictionary(key) is { } permSignature)
+                {
+                    CheckSignatureReferences(permSignature, -1, -1);
                 }
             }
         }
