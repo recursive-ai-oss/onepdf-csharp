@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- Importing pages: a source whose optional content configuration has an explicitly empty `/Order []` (no groups in the layer panel, visibility unchanged) now gives the target an `/Order` that does not list those groups, whatever order the sources are imported in; before, the empty order was dropped and the groups appeared in the panel. An `/Order` made of indirect arrays that are shared (each level referencing the next one several times) was expanded into a tree and failed with a limit error; each indirect array is now copied once and stays shared in the target, and an array that contains itself is cut at the repeat.
+
 ## [1.26.2] - 2026-12-05
 
 ### Fixed

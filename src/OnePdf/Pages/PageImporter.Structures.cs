@@ -604,7 +604,9 @@ internal sealed partial class PageImporter
         PdfArray? locked = RemapGroups(sourceConfig?.GetArray("Locked"), added);
         PdfArray? radio = CopyRadioGroups(sourceConfig?.GetArray("RBGroups"), added);
         PdfArray? sourceOrder = sourceConfig?.GetArray("Order");
-        PdfArray? order = sourceOrder is null ? null : PruneOrder(sourceOrder, added);
+        PdfArray? order = sourceOrder is null ? null : PruneOrder(sourceOrder, sourceConfig!.GetRaw("Order") is PdfReference orderRef ? orderRef.Number : 0, added);
+        // An explicitly empty /Order lists nothing and still hides nothing; absent is a different statement (8.11.4.3).
+        bool emptyOrder = sourceOrder is not null && sourceOrder.Count == 0;
         var existing = new List<PdfObject>();
         for (int i = 0; i < groups.Count; i++)
         {
@@ -642,13 +644,19 @@ internal sealed partial class PageImporter
 
         PdfArray? targetOrder = config.GetArray("Order");
         bool listAll = sourceOrder is null;
-        if (order is not null || (targetOrder is not null && listAll))
+        if (order is not null || emptyOrder || (targetOrder is not null && listAll))
         {
             if (targetOrder is null)
             {
                 targetOrder = new PdfArray();
                 foreach (PdfObject o in existing)
                 {
+                    // Groups that came from an empty /Order stay out of the list, whatever the import order was.
+                    if (o is PdfReference er && _unlisted.Contains(er.Number))
+                    {
+                        continue;
+                    }
+
                     targetOrder.Append(o);
                 }
 
@@ -677,6 +685,14 @@ internal sealed partial class PageImporter
                 {
                     targetOrder.Append(new PdfReference(_map[n], 0));
                 }
+            }
+        }
+
+        if (emptyOrder)
+        {
+            foreach (int n in _newGroups)
+            {
+                _unlisted.Add(_map[n]);
             }
         }
 
@@ -796,19 +812,28 @@ internal sealed partial class PageImporter
     /// The copy of an <c>/Order</c> array holding only the groups copied by this call (8.11.4.3). A text string at the start of an
     /// array labels it; a string before a sub-array labels that sub-array. Labels with nothing left under them, and arrays left
     /// empty, are dropped. The walk keeps its own stack, so the nesting of the source decides nothing about the call depth.
+    /// An indirect array is translated once: every place that referenced it in the source references one new indirect array in the
+    /// target, so a compact order stays compact. An array met again while it is still being walked (a cycle) is cut there.
     /// </summary>
-    private PdfArray? PruneOrder(PdfArray root, HashSet<int> added)
+    private PdfArray? PruneOrder(PdfArray root, int rootNumber, HashSet<int> added)
     {
-        var frames = new List<(PdfArray Source, PdfArray Out, int Index, int Survivors, PdfString? Pending)>
+        var frames = new List<(PdfArray Source, PdfArray Out, int Index, int Survivors, PdfString? Pending, int Id)>
         {
-            (root, new PdfArray(), 0, 0, null),
+            (root, new PdfArray(), 0, 0, null, rootNumber),
         };
+        var translated = new Dictionary<int, PdfReference?>();
+        var walking = new HashSet<int>();
+        if (rootNumber != 0)
+        {
+            walking.Add(rootNumber);
+        }
+
         long visited = 0;
         PdfArray? result = null;
         while (frames.Count > 0)
         {
             int top = frames.Count - 1;
-            (PdfArray src, PdfArray output, int index, int survivors, PdfString? pending) = frames[top];
+            (PdfArray src, PdfArray output, int index, int survivors, PdfString? pending, int id) = frames[top];
             if (index < src.Count)
             {
                 if (++visited > _limits.MaxObjects)
@@ -820,13 +845,42 @@ internal sealed partial class PageImporter
                 PdfObject? value = src[index];
                 if (value is PdfArray nested)
                 {
+                    int nestedId = src.GetRaw(index) is PdfReference nr ? nr.Number : 0;
+                    if (nestedId != 0 && translated.TryGetValue(nestedId, out PdfReference? done))
+                    {
+                        if (done is not null)
+                        {
+                            if (pending is not null)
+                            {
+                                output.Append(pending);
+                            }
+
+                            output.Append(done);
+                            survivors++;
+                        }
+
+                        frames[top] = (src, output, index + 1, survivors, null, id);
+                        continue;
+                    }
+
+                    if (nestedId != 0 && walking.Contains(nestedId))
+                    {
+                        frames[top] = (src, output, index + 1, survivors, null, id);
+                        continue;
+                    }
+
                     if (frames.Count > _limits.MaxNestingDepth)
                     {
                         throw new PdfLimitException("An optional content order is nested more deeply than PdfLimits.MaxNestingDepth allows.");
                     }
 
-                    frames[top] = (src, output, index + 1, survivors, pending);
-                    frames.Add((nested, new PdfArray(), 0, 0, null));
+                    if (nestedId != 0)
+                    {
+                        walking.Add(nestedId);
+                    }
+
+                    frames[top] = (src, output, index + 1, survivors, pending, id);
+                    frames.Add((nested, new PdfArray(), 0, 0, null, nestedId));
                     continue;
                 }
 
@@ -854,11 +908,23 @@ internal sealed partial class PageImporter
                     pending = null;
                 }
 
-                frames[top] = (src, output, index + 1, survivors, pending);
+                frames[top] = (src, output, index + 1, survivors, pending, id);
                 continue;
             }
 
             frames.RemoveAt(top);
+            PdfReference? shared = null;
+            if (id != 0)
+            {
+                walking.Remove(id);
+                if (survivors > 0 && frames.Count > 0)
+                {
+                    shared = _dst.AddObject(output);
+                }
+
+                translated[id] = shared;
+            }
+
             if (frames.Count == 0)
             {
                 result = survivors > 0 ? output : null;
@@ -866,7 +932,7 @@ internal sealed partial class PageImporter
             }
 
             int parent = frames.Count - 1;
-            (PdfArray pSrc, PdfArray pOut, int pIndex, int pSurvivors, PdfString? pPending) = frames[parent];
+            (PdfArray pSrc, PdfArray pOut, int pIndex, int pSurvivors, PdfString? pPending, int pId) = frames[parent];
             if (survivors > 0)
             {
                 if (pPending is not null)
@@ -874,11 +940,11 @@ internal sealed partial class PageImporter
                     pOut.Append(pPending);
                 }
 
-                pOut.Append(output);
+                pOut.Append(shared is not null ? shared : output);
                 pSurvivors++;
             }
 
-            frames[parent] = (pSrc, pOut, pIndex, pSurvivors, null);
+            frames[parent] = (pSrc, pOut, pIndex, pSurvivors, null, pId);
         }
 
         return result;
