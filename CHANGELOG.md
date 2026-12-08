@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.26.3] - 2026-12-08
+
 ### Fixed
 
 - Importing pages: a source whose optional content configuration has an explicitly empty `/Order []` (no groups in the layer panel, visibility unchanged) now gives the target an `/Order` that does not list those groups, whatever order the sources are imported in; before, the empty order was dropped and the groups appeared in the panel. An `/Order` made of indirect arrays that are shared (each level referencing the next one several times) was expanded into a tree and failed with a limit error; each indirect array is now copied once and stays shared in the target, and an array that contains itself is cut at the repeat.
@@ -552,6 +554,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.26.3]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.3
 [1.26.2]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.2
 [1.26.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.1
 [1.26.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.0
