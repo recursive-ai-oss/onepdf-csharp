@@ -68,7 +68,13 @@ what the earlier one copied (not when the source is editable). Streams are copie
 - **`/NeedAppearances`:** that flag belongs to a whole document, and setting it would redraw every field of the target. Instead the
   appearance of each text and choice field is generated from the source (as `PdfAnnotation.GenerateAppearance` does) and stored in the
   copied widget. Only if a widget cannot be given one does the target get the flag.
-- **Optional content:** the groups the copied content uses are added to the target's `/OCProperties` with their default visibility.
+- **Optional content:** the groups the copied content uses are added to the target's `/OCProperties` with their default visibility,
+  and the source's default configuration (`/D`) comes with them: its `/AS` auto-state rules, `/Order` (including an explicitly empty
+  `/Order []`, which keeps those groups out of the layer panel), `/RBGroups` and `/Locked`, with every group reference moved to the
+  imported copy (ISO 32000-2 8.11.4.3). Entries for groups that did not come along are dropped. Entries from several sources are
+  appended to the target's; when the target has an `/Order`, groups from a source without one are listed in it. Shared `/Order`
+  arrays are copied once and stay shared. The target keeps its own `/BaseState`, and its `/Intent` and `/ListMode` unless it had no
+  groups before.
 - **Page labels:** each page keeps its label scheme (a source without labels counts as plain decimal numbers from 1). The target's
   `/PageLabels` is rewritten as the shortest list of ranges for the new order and is dropped when no page had labels.
 - **Structure (tagged PDF):** the structure tree is pruned to the elements that hold marked content of imported pages or annotations
@@ -77,7 +83,7 @@ what the earlier one copied (not when the source is editable). Streams are copie
   within the document by `DuplicatePage` are not tagged.
 - **PDF version:** raised to the source's when that is higher.
 
-Not carried: article threads, thumbnails, document-level JavaScript and named-destination trees other than the used names, the
+Not carried: alternate optional content configurations (`/Configs`), article threads, thumbnails, document-level JavaScript and named-destination trees other than the used names, the
 source's metadata, output intents, signatures and permissions. `Merge` does not copy `/Info` or XMP either.
 
 ## What a deletion repairs
