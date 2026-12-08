@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- Importing pages (`ImportPages`, merge, split and the other page operations) now carries the source's optional content configuration along with the groups: the `/AS` auto-state rules, `/Order`, `/RBGroups` and `/Locked`, with every group reference moved to the imported copy. Before, only each group's on/off state was kept, so groups that a View auto-state rule hides were drawn after import, and the layer order, radio-button groups and locks were lost. Entries for groups that did not come along are dropped. Entries from several sources are appended to the target's, and groups from a source without `/Order` are listed in the target's `/Order` when it has one. Alternate configurations (`/Configs`) are not carried.
+
 ## [1.26.1] - 2026-12-04
 
 ### Fixed
