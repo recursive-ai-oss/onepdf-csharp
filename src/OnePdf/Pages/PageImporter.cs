@@ -44,6 +44,9 @@ internal sealed partial class PageImporter
     private readonly Stack<(PdfObject Source, int SourceNumber, int Target)> _work = new();
     private readonly Dictionary<PdfObject, PdfReference> _promoted = new(ReferenceEqualityComparer.Instance);
     private readonly List<int> _newGroups = [];
+
+    // Source numbers of every optional content group copied so far (kept between imports, like _map).
+    private readonly HashSet<int> _groups = [];
     private readonly List<PdfDictionary> _links = [];
     private readonly List<(PdfDictionary Source, PdfDictionary Target)> _widgets = [];
     private CancellationToken _ct;
@@ -436,6 +439,7 @@ internal sealed partial class PageImporter
             if (type == "OCG")
             {
                 _newGroups.Add(n);
+                _groups.Add(n);
             }
         }
 

@@ -550,7 +550,20 @@ internal sealed partial class PageImporter
 
     // ---- optional content ----
 
-    /// <summary>Registers the optional content groups that came along in the target's <c>/OCProperties</c>, with the visibility they had (ISO 32000-2 8.11.4.3).</summary>
+    /// <summary>
+    /// Registers the optional content groups that came along in the target's <c>/OCProperties</c>, with the visibility they had
+    /// (ISO 32000-2 8.11.4.3), and carries the source configuration's <c>/AS</c>, <c>/Order</c>, <c>/RBGroups</c> and <c>/Locked</c>
+    /// entries over for those groups with every reference moved to the copies (Table 99).
+    /// </summary>
+    /// <remarks>
+    /// Entries are appended to what the target already has. Only groups copied by this call are added to <c>/AS</c>, <c>/Order</c> and
+    /// <c>/Locked</c>, so importing again never repeats an entry; a radio-button group keeps its members that were copied earlier.
+    /// An entry left with no group disappears. The target keeps its own <c>/BaseState</c>, since each copied group's state is written
+    /// relative to it, and its own <c>/Intent</c> and <c>/ListMode</c> unless it had no groups before (then the source's are taken).
+    /// Alternate configurations (<c>/Configs</c>) are not carried: they describe the source document as a whole.
+    /// <c>/Order</c> hides every group it does not list from a viewer's layer panel (8.11.4.3), so a source without <c>/Order</c>
+    /// gets its groups listed whenever the target has one, and a target that gains an <c>/Order</c> first lists its existing groups.
+    /// </remarks>
     private void AddOptionalContent()
     {
         if (_newGroups.Count == 0)
@@ -568,6 +581,7 @@ internal sealed partial class PageImporter
         }
 
         PdfDictionary catalog = _dst.Catalog;
+        PdfDictionary? sourceConfig = _src.Catalog.GetDictionary("OCProperties")?.GetDictionary("D");
         if (catalog.GetDictionary("OCProperties") is null)
         {
             catalog.SetEntry("OCProperties", new PdfDictionary());
@@ -575,17 +589,44 @@ internal sealed partial class PageImporter
 
         PdfDictionary props = catalog.GetDictionary("OCProperties")!;
         EnsureArray(props, "OCGs");
+        PdfArray groups = props.GetArray("OCGs")!;
+        bool fresh = groups.Count == 0;
         if (props.GetDictionary("D") is null)
         {
             props.SetEntry("D", new PdfDictionary());
         }
 
         PdfDictionary config = props.GetDictionary("D")!;
+
+        // Everything is read from the source before the target is touched: a copy within one document reads and writes the same /D.
+        HashSet<int> added = [.. _newGroups];
+        PdfArray? usage = CopyUsageApplications(sourceConfig?.GetArray("AS"), added);
+        PdfArray? locked = RemapGroups(sourceConfig?.GetArray("Locked"), added);
+        PdfArray? radio = CopyRadioGroups(sourceConfig?.GetArray("RBGroups"), added);
+        PdfArray? sourceOrder = sourceConfig?.GetArray("Order");
+        PdfArray? order = sourceOrder is null ? null : PruneOrder(sourceOrder, added);
+        var existing = new List<PdfObject>();
+        for (int i = 0; i < groups.Count; i++)
+        {
+            existing.Add(groups.GetRaw(i));
+        }
+
+        if (fresh && sourceConfig is not null)
+        {
+            foreach (string key in (ReadOnlySpan<string>)["Intent", "ListMode"])
+            {
+                if (sourceConfig.GetRaw(key) is { } v && Convert(v, false, 0) is { } c)
+                {
+                    config.SetEntry(key, c);
+                }
+            }
+        }
+
         bool baseOn = config.GetName("BaseState") != "OFF";
         foreach (int n in _newGroups)
         {
             PdfReference copy = new(_map[n], 0);
-            props.GetArray("OCGs")!.Append(copy);
+            groups.Append(copy);
             bool visible = visibility.GetValueOrDefault(n, true);
             if (baseOn != visible)
             {
@@ -595,8 +636,252 @@ internal sealed partial class PageImporter
             }
         }
 
+        AppendAll(config, "AS", usage);
+        AppendAll(config, "Locked", locked);
+        AppendAll(config, "RBGroups", radio);
+
+        PdfArray? targetOrder = config.GetArray("Order");
+        bool listAll = sourceOrder is null;
+        if (order is not null || (targetOrder is not null && listAll))
+        {
+            if (targetOrder is null)
+            {
+                targetOrder = new PdfArray();
+                foreach (PdfObject o in existing)
+                {
+                    targetOrder.Append(o);
+                }
+
+                config.SetEntry("Order", targetOrder);
+            }
+
+            if (order is not null)
+            {
+                // A label that opens the list only labels what follows when that is a sub-list; otherwise keep the whole run together.
+                if (order[0] is PdfString && (order.Count < 2 || order[1] is not PdfArray))
+                {
+                    targetOrder.Append(order);
+                }
+                else
+                {
+                    for (int i = 0; i < order.Count; i++)
+                    {
+                        targetOrder.Append(order.GetRaw(i));
+                    }
+                }
+            }
+
+            if (listAll)
+            {
+                foreach (int n in _newGroups)
+                {
+                    targetOrder.Append(new PdfReference(_map[n], 0));
+                }
+            }
+        }
+
         _newGroups.Clear();
         _dst.ResetOptionalContent();
+    }
+
+    private static void AppendAll(PdfDictionary config, string key, PdfArray? items)
+    {
+        if (items is null)
+        {
+            return;
+        }
+
+        EnsureArray(config, key);
+        PdfArray into = config.GetArray(key)!;
+        for (int i = 0; i < items.Count; i++)
+        {
+            into.Append(items.GetRaw(i));
+        }
+    }
+
+    /// <summary>A reference to the copy of a group of the source, or null when the entry is not a group that was copied (or, with <paramref name="only"/>, not one copied by this call).</summary>
+    private PdfReference? GroupCopy(PdfObject? raw, HashSet<int>? only)
+    {
+        if (raw is PdfReference r && _groups.Contains(r.Number) && (only is null || only.Contains(r.Number)) && _map.TryGetValue(r.Number, out int target))
+        {
+            return new PdfReference(target, 0);
+        }
+
+        return null;
+    }
+
+    private PdfArray? RemapGroups(PdfArray? source, HashSet<int>? only)
+    {
+        if (source is null)
+        {
+            return null;
+        }
+
+        var result = new PdfArray();
+        for (int i = 0; i < source.Count && i < _limits.MaxObjects; i++)
+        {
+            if (GroupCopy(source.GetRaw(i), only) is { } r)
+            {
+                result.Append(r);
+            }
+        }
+
+        return result.Count == 0 ? null : result;
+    }
+
+    // 8.11.4.4: usage application dictionaries, cut down to the groups copied now.
+    private PdfArray? CopyUsageApplications(PdfArray? source, HashSet<int> added)
+    {
+        if (source is null)
+        {
+            return null;
+        }
+
+        var result = new PdfArray();
+        for (int i = 0; i < source.Count && i < _limits.MaxObjects; i++)
+        {
+            if (source[i] is not PdfDictionary app || RemapGroups(app.GetArray("OCGs"), added) is not { } members)
+            {
+                continue;
+            }
+
+            var copy = new PdfDictionary();
+            foreach (string key in (ReadOnlySpan<string>)["Event", "Category"])
+            {
+                if (app.GetRaw(key) is { } v && Convert(v, false, 0) is { } c)
+                {
+                    copy.SetEntry(key, c);
+                }
+            }
+
+            copy.SetEntry("OCGs", members);
+            result.Append(copy);
+        }
+
+        return result.Count == 0 ? null : result;
+    }
+
+    // 8.11.4.3: a radio-button group keeps every member that was copied, in this call or before, when it has one copied now.
+    private PdfArray? CopyRadioGroups(PdfArray? source, HashSet<int> added)
+    {
+        if (source is null)
+        {
+            return null;
+        }
+
+        var result = new PdfArray();
+        for (int i = 0; i < source.Count && i < _limits.MaxObjects; i++)
+        {
+            if (source[i] is not PdfArray members)
+            {
+                continue;
+            }
+
+            bool any = false;
+            for (int k = 0; k < members.Count && k < _limits.MaxObjects && !any; k++)
+            {
+                any = members.GetRaw(k) is PdfReference r && added.Contains(r.Number);
+            }
+
+            if (any && RemapGroups(members, null) is { } kept)
+            {
+                result.Append(kept);
+            }
+        }
+
+        return result.Count == 0 ? null : result;
+    }
+
+    /// <summary>
+    /// The copy of an <c>/Order</c> array holding only the groups copied by this call (8.11.4.3). A text string at the start of an
+    /// array labels it; a string before a sub-array labels that sub-array. Labels with nothing left under them, and arrays left
+    /// empty, are dropped. The walk keeps its own stack, so the nesting of the source decides nothing about the call depth.
+    /// </summary>
+    private PdfArray? PruneOrder(PdfArray root, HashSet<int> added)
+    {
+        var frames = new List<(PdfArray Source, PdfArray Out, int Index, int Survivors, PdfString? Pending)>
+        {
+            (root, new PdfArray(), 0, 0, null),
+        };
+        long visited = 0;
+        PdfArray? result = null;
+        while (frames.Count > 0)
+        {
+            int top = frames.Count - 1;
+            (PdfArray src, PdfArray output, int index, int survivors, PdfString? pending) = frames[top];
+            if (index < src.Count)
+            {
+                if (++visited > _limits.MaxObjects)
+                {
+                    throw new PdfLimitException("An optional content order lists more items than PdfLimits.MaxObjects allows.");
+                }
+
+                _ct.ThrowIfCancellationRequested();
+                PdfObject? value = src[index];
+                if (value is PdfArray nested)
+                {
+                    if (frames.Count > _limits.MaxNestingDepth)
+                    {
+                        throw new PdfLimitException("An optional content order is nested more deeply than PdfLimits.MaxNestingDepth allows.");
+                    }
+
+                    frames[top] = (src, output, index + 1, survivors, pending);
+                    frames.Add((nested, new PdfArray(), 0, 0, null));
+                    continue;
+                }
+
+                if (GroupCopy(src.GetRaw(index), added) is { } copy)
+                {
+                    output.Append(copy);
+                    survivors++;
+                    pending = null;
+                }
+                else if (value is PdfString label)
+                {
+                    var text = new PdfString(label.Bytes.ToArray());
+                    if (index == 0)
+                    {
+                        output.Append(text);
+                        pending = null;
+                    }
+                    else
+                    {
+                        pending = text;
+                    }
+                }
+                else
+                {
+                    pending = null;
+                }
+
+                frames[top] = (src, output, index + 1, survivors, pending);
+                continue;
+            }
+
+            frames.RemoveAt(top);
+            if (frames.Count == 0)
+            {
+                result = survivors > 0 ? output : null;
+                break;
+            }
+
+            int parent = frames.Count - 1;
+            (PdfArray pSrc, PdfArray pOut, int pIndex, int pSurvivors, PdfString? pPending) = frames[parent];
+            if (survivors > 0)
+            {
+                if (pPending is not null)
+                {
+                    pOut.Append(pPending);
+                }
+
+                pOut.Append(output);
+                pSurvivors++;
+            }
+
+            frames[parent] = (pSrc, pOut, pIndex, pSurvivors, null);
+        }
+
+        return result;
     }
 
     private static void EnsureArray(PdfDictionary d, string key)
