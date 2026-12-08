@@ -142,4 +142,109 @@ public class OptionalContentConfigTests
         Assert.Equal("[(pGroup) [pa]]", Flat(d.GetArray("Order")));
         Assert.Equal(Items(source), Items(again));
     }
+
+    /// <summary>A page using groups {p}a and {p}b (objects 5 and 6) with the given /Order text; extra objects start at 10.</summary>
+    private static byte[] OrderSource(string p, string? orderEntry, Action<PdfBuilder>? extra = null, int size = 10)
+    {
+        var b = new PdfBuilder();
+        string order = orderEntry is null ? string.Empty : "/Order " + orderEntry;
+        b.Obj(1, $"<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R] /D << {order} >> >> >>");
+        b.Obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>");
+        b.Obj(3, "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /Properties << /a 5 0 R /b 6 0 R >> >> >>");
+        b.Stream(4, string.Empty, Encoding.ASCII.GetBytes($"BT /F1 12 Tf 10 190 Td ({p}) Tj ET /OC /a BDC BT /F1 12 Tf 10 150 Td ({p}a) Tj ET EMC /OC /b BDC BT /F1 12 Tf 10 120 Td ({p}b) Tj ET EMC"));
+        b.Obj(5, $"<< /Type /OCG /Name ({p}a) >>");
+        b.Obj(6, $"<< /Type /OCG /Name ({p}b) >>");
+        extra?.Invoke(b);
+        long x = b.XrefTable(size);
+        b.Trailer($"/Size {size} /Root 1 0 R", x);
+        return b.ToArray();
+    }
+
+    private static string OrderAfter(params byte[][] sources)
+    {
+        using PdfDocument target = PdfDocument.CreateEmpty();
+        foreach (byte[] bytes in sources)
+        {
+            using PdfDocument s = PdfDocument.Open(bytes);
+            target.ImportPages(s);
+        }
+
+        using PdfDocument again = PageEditTests.Reopen(target);
+        return Flat(Config(again).GetArray("Order"));
+    }
+
+    private static byte[] Listed => OrderSource("s", "[(S) [5 0 R 6 0 R]]");
+
+    private static byte[] Empty => OrderSource("e", "[]");
+
+    private static byte[] Absent => OrderSource("n", null);
+
+    [Fact]
+    public void AnEmptyOrderStaysEmpty() => Assert.Equal("[]", OrderAfter(Empty));
+
+    [Fact]
+    public void AnEmptyOrderSourceIsNeverListedBesideAListedOne()
+    {
+        Assert.Equal("[(S) [sa sb]]", OrderAfter(Listed, Empty));
+        Assert.Equal("[(S) [sa sb]]", OrderAfter(Empty, Listed));
+    }
+
+    [Fact]
+    public void AnEmptyOrderSourceIsNeverListedBesideASourceWithoutOrder()
+    {
+        Assert.Equal("[na nb]", OrderAfter(Empty, Absent));
+        Assert.Equal("[na nb]", OrderAfter(Absent, Empty));
+    }
+
+    private static byte[] SharedLevels(int levels)
+    {
+        // Object 10 + i is an array that holds the next one twice; the last holds the two groups.
+        return OrderSource("s", "10 0 R", b =>
+        {
+            for (int i = 0; i < levels; i++)
+            {
+                int next = 11 + i;
+                b.Obj(10 + i, i == levels - 1 ? "[5 0 R 6 0 R]" : $"[{next} 0 R {next} 0 R]");
+            }
+        }, size: 10 + levels);
+    }
+
+    [Fact]
+    public void SharedOrderArraysStaySharedAndAreNotExpanded()
+    {
+        const int levels = 64;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        using PdfDocument source = PdfDocument.Open(SharedLevels(levels));
+        using PdfDocument target = PdfDocument.CreateEmpty();
+        target.ImportPages(source);
+        using PdfDocument again = PageEditTests.Reopen(target);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), watch.Elapsed.ToString());
+
+        PdfArray level = Config(again).GetArray("Order")!;
+        int depth = 0;
+        while (level[0] is PdfArray && level.GetRaw(0) is PdfReference first)
+        {
+            Assert.Equal(first.Number, Assert.IsType<PdfReference>(level.GetRaw(1)).Number);
+            level = (PdfArray)level[0]!;
+            depth++;
+        }
+
+        Assert.Equal(levels - 1, depth); // the root's own entries, then one array per remaining level
+        Assert.Equal(2, level.Count);
+        Assert.Equal("[sa sb]", Flat(level));
+    }
+
+    [Fact]
+    public void SelfReferencingOrderArraysAreCut()
+    {
+        byte[] direct = OrderSource("s", "10 0 R", b => b.Obj(10, "[5 0 R 10 0 R 6 0 R]"), size: 11);
+        Assert.Equal("[sa sb]", OrderAfter(direct));
+
+        byte[] indirect = OrderSource("t", "10 0 R", b =>
+        {
+            b.Obj(10, "[5 0 R 11 0 R]");
+            b.Obj(11, "[10 0 R 6 0 R]");
+        }, size: 12);
+        Assert.Equal("[ta [tb]]", OrderAfter(indirect));
+    }
 }

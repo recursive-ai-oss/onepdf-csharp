@@ -47,6 +47,9 @@ internal sealed partial class PageImporter
 
     // Source numbers of every optional content group copied so far (kept between imports, like _map).
     private readonly HashSet<int> _groups = [];
+
+    // Target numbers of groups whose source had an explicitly empty /Order: they are never listed in the target's /Order.
+    private readonly HashSet<int> _unlisted = [];
     private readonly List<PdfDictionary> _links = [];
     private readonly List<(PdfDictionary Source, PdfDictionary Target)> _widgets = [];
     private CancellationToken _ct;
