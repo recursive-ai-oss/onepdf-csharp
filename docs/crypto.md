@@ -20,4 +20,4 @@ Everything else goes through `PdfCryptoProvider.Current`: SHA-1/256/384/512, ran
 PdfCryptoProvider.Current = new MyPlatformCrypto(); // derives from PdfCryptoProvider
 ```
 
-With no provider on such a platform the operation throws `PdfCryptoUnavailableException` (a `NotSupportedException`); opening an AES document reports `SecurityUnsupportedException`. Signing and signature checks use X.509 and RSA/ECDSA types of the runtime; a provider whose `SupportsCertificates` is false makes `Sign` and `VerifySignatures` throw `PdfCryptoUnavailableException` up front. Such an app signs through `PdfSigningCredential.FromExternalSigner` on a platform where certificates can be created.
+With no provider on such a platform the operation throws `PdfCryptoUnavailableException` (a `NotSupportedException`); opening an AES document reports `SecurityUnsupportedException`. Signing and signature checks use X.509 and RSA/ECDSA types of the runtime; a provider whose `SupportsCertificates` is false makes `Sign` and `VerifySignatures` throw `PdfCryptoUnavailableException` up front.
