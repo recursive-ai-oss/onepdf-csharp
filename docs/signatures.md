@@ -67,7 +67,7 @@ The signature algorithm must agree with the digest algorithm of the signer info;
 The validation time is, in order: `PdfSignatureVerifyOptions.ValidationTime` if set; the time of a verified time-stamp token
 (`TimePolicy.Auto`); the `signingTime` attribute (or `/M`), flagged as the signer's unverified claim; otherwise now. `TimePolicy.Now` forces now.
 The chain is built with the platform's `X509Chain` with downloads and revocation checking off, using the certificates in the signature, the
-`ExtraCertificates` and the trust anchors. Without anchors (and without `UseSystemTrustStore`) no chain is trusted.
+`ExtraCertificates` and the trust anchors. Without anchors (and without `UseSystemTrustStore`) no chain is trusted. Where the runtime has no X.509 (`PdfCryptoProvider.SupportsCertificates` is false) no chain is built and `Chain` is `Unknown`; see `docs/crypto.md`.
 
 Revocation: pass `RevocationCheck`, a function that answers for a certificate and its issuer from CRLs or OCSP responses you already hold.
 Without it the result says revocation was not checked. Revocation data embedded in a signature is not used.
@@ -181,6 +181,8 @@ touched there, since a catalog change would count against the earlier signature.
 ### Keys and external signers
 
 `PdfSigningCredential.FromCertificate(cert, chain)` needs an RSA or ECDSA private key the process can use (`NoPrivateKey` otherwise).
+`FromDer(certificateDer, signer, chainDer)` and `FromPkcs8(certificateDer, pkcs8Key, chainDer)` do the same from certificate bytes, without `X509Certificate2` (see `docs/crypto.md`).
+
 `FromExternalSigner(cert, signer, chain)` calls `signer(PdfSignRequest)` with the digest of the DER signed attributes, the hash algorithm,
 the key type and the RSA padding; it returns the signature value (RSA: the raw signature; ECDSA: DER or IEEE P1363). OnePDF checks the
 value with the certificate's public key and refuses a wrong one (`SignerFailed`). OnePDF does not build chains: `chain` is what gets

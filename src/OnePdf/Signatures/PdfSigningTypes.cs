@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using OnePdf.Asn1;
+using OnePdf.Security;
 
 namespace OnePdf;
 
@@ -120,23 +122,97 @@ public sealed class PdfTimestampRequest
 /// <returns>The response or token bytes.</returns>
 public delegate byte[] PdfTimestampCallback(PdfTimestampRequest request);
 
-/// <summary>The key and certificates a document is signed with. Create one with <see cref="FromCertificate"/> or <see cref="FromExternalSigner"/>.</summary>
+/// <summary>
+/// The key and certificates a document is signed with. Create one with <see cref="FromCertificate"/> or <see cref="FromExternalSigner"/>
+/// (runtime <c>X509Certificate2</c> objects), or with <see cref="FromDer"/> or <see cref="FromPkcs8"/> (certificate bytes, which need no
+/// X.509 support from the runtime and so work on a platform that has none, with a <see cref="PdfCryptoProvider"/> that supplies RSA or ECDSA).
+/// </summary>
 public sealed class PdfSigningCredential
 {
-    private PdfSigningCredential(X509Certificate2 certificate, IReadOnlyList<X509Certificate2> chain, PdfExternalSigner? external)
+    private X509Certificate2? _certificate;
+    private IReadOnlyList<X509Certificate2>? _chain;
+    private readonly object _lock = new();
+
+    private PdfSigningCredential(X509Certificate2? certificate, IReadOnlyList<X509Certificate2>? chain, byte[]? der, IReadOnlyList<byte[]>? chainDer,
+        PdfExternalSigner? external, byte[]? pkcs8)
     {
-        Certificate = certificate;
-        Chain = chain;
+        _certificate = certificate;
+        _chain = chain;
+        DerBytes = der;
+        ChainDerBytes = chainDer;
         External = external;
+        PrivateKeyPkcs8 = pkcs8;
     }
 
-    /// <summary>The signer's certificate.</summary>
-    public X509Certificate2 Certificate { get; }
+    /// <summary>
+    /// The signer's certificate. For a credential made from DER bytes this is created on first use and needs the runtime's X.509 support;
+    /// signing itself does not read it.
+    /// </summary>
+    /// <exception cref="System.Security.Cryptography.CryptographicException">The credential was made from DER bytes and the runtime cannot read them.</exception>
+    public X509Certificate2 Certificate
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _certificate ??= X509CertificateLoader.LoadCertificate(DerBytes!);
+            }
+        }
+    }
 
-    /// <summary>The certificates embedded in the signature after the signer's: intermediates and, if wanted, the root.</summary>
-    public IReadOnlyList<X509Certificate2> Chain { get; }
+    /// <summary>The certificates embedded in the signature after the signer's: intermediates and, if wanted, the root. Created on first use like <see cref="Certificate"/>.</summary>
+    public IReadOnlyList<X509Certificate2> Chain
+    {
+        get
+        {
+            lock (_lock)
+            {
+                if (_chain is null)
+                {
+                    var list = new List<X509Certificate2>(ChainDerBytes!.Count);
+                    foreach (byte[] d in ChainDerBytes)
+                    {
+                        list.Add(X509CertificateLoader.LoadCertificate(d));
+                    }
+
+                    _chain = list;
+                }
+
+                return _chain;
+            }
+        }
+    }
 
     internal PdfExternalSigner? External { get; }
+
+    internal byte[]? PrivateKeyPkcs8 { get; }
+
+    internal byte[]? DerBytes { get; }
+
+    internal IReadOnlyList<byte[]>? ChainDerBytes { get; }
+
+    /// <summary>The signer's certificate as DER bytes.</summary>
+    internal byte[] CertificateDer => DerBytes ?? _certificate!.RawData;
+
+    /// <summary>The embedded certificates after the signer's, as DER bytes.</summary>
+    internal IReadOnlyList<byte[]> ChainDer
+    {
+        get
+        {
+            if (ChainDerBytes is { } der)
+            {
+                return der;
+            }
+
+            var list = new List<byte[]>(_chain!.Count);
+            foreach (X509Certificate2 c in _chain)
+            {
+                list.Add(c.RawData);
+            }
+
+            return list;
+        }
+    }
 
     /// <summary>A credential for a certificate that has an RSA or ECDSA private key available to this process.</summary>
     /// <param name="certificate">The signer's certificate with its private key. Checked when signing.</param>
@@ -145,7 +221,7 @@ public sealed class PdfSigningCredential
     public static PdfSigningCredential FromCertificate(X509Certificate2 certificate, IEnumerable<X509Certificate2>? chain = null)
     {
         ArgumentNullException.ThrowIfNull(certificate);
-        return new PdfSigningCredential(certificate, chain is null ? [] : [.. chain], null);
+        return new PdfSigningCredential(certificate, chain is null ? [] : [.. chain], null, null, null, null);
     }
 
     /// <summary>A credential whose signatures are made by <paramref name="signer"/>, for keys held in a hardware module or by a remote service.</summary>
@@ -157,7 +233,61 @@ public sealed class PdfSigningCredential
     {
         ArgumentNullException.ThrowIfNull(certificate);
         ArgumentNullException.ThrowIfNull(signer);
-        return new PdfSigningCredential(certificate, chain is null ? [] : [.. chain], signer);
+        return new PdfSigningCredential(certificate, chain is null ? [] : [.. chain], null, null, signer, null);
+    }
+
+    /// <summary>
+    /// A credential from certificate bytes and an external signer, with no use of the runtime's X.509 types (RFC 5280 certificates read in managed code).
+    /// The signature is checked with the certificate's key through <see cref="PdfCryptoProvider.RsaVerify"/> or <see cref="PdfCryptoProvider.EcdsaVerify"/> before it is embedded.
+    /// </summary>
+    /// <param name="certificateDer">The signer's DER certificate.</param>
+    /// <param name="signer">Called once per signature with the digest to sign.</param>
+    /// <param name="chainDer">DER certificates to embed besides the signer's.</param>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">A certificate is not a DER X.509 certificate.</exception>
+    public static PdfSigningCredential FromDer(byte[] certificateDer, PdfExternalSigner signer, IEnumerable<byte[]>? chainDer = null)
+    {
+        ArgumentNullException.ThrowIfNull(signer);
+        (byte[] der, byte[][] chain) = CheckDer(certificateDer, chainDer);
+        return new PdfSigningCredential(null, null, der, chain, signer, null);
+    }
+
+    /// <summary>
+    /// A credential from certificate bytes and the signer's private key as PKCS #8 (RFC 5958), signed through <see cref="PdfCryptoProvider.RsaSign"/>
+    /// or <see cref="PdfCryptoProvider.EcdsaSign"/>, with no use of the runtime's X.509 types.
+    /// </summary>
+    /// <param name="certificateDer">The signer's DER certificate.</param>
+    /// <param name="privateKeyPkcs8">The DER <c>PrivateKeyInfo</c> of the certificate's key. It is copied.</param>
+    /// <param name="chainDer">DER certificates to embed besides the signer's.</param>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">A certificate is not a DER X.509 certificate.</exception>
+    public static PdfSigningCredential FromPkcs8(byte[] certificateDer, byte[] privateKeyPkcs8, IEnumerable<byte[]>? chainDer = null)
+    {
+        ArgumentNullException.ThrowIfNull(privateKeyPkcs8);
+        (byte[] der, byte[][] chain) = CheckDer(certificateDer, chainDer);
+        return new PdfSigningCredential(null, null, der, chain, null, (byte[])privateKeyPkcs8.Clone());
+    }
+
+    private static (byte[], byte[][]) CheckDer(byte[] certificateDer, IEnumerable<byte[]>? chainDer)
+    {
+        ArgumentNullException.ThrowIfNull(certificateDer);
+        if (!ManagedCertificate.TryParse(certificateDer, out _))
+        {
+            throw new ArgumentException("The signer certificate is not a DER X.509 certificate.", nameof(certificateDer));
+        }
+
+        var chain = new List<byte[]>();
+        foreach (byte[] c in chainDer ?? [])
+        {
+            if (c is null || !ManagedCertificate.TryParse(c, out _))
+            {
+                throw new ArgumentException("A chain certificate is not a DER X.509 certificate.", nameof(chainDer));
+            }
+
+            chain.Add((byte[])c.Clone());
+        }
+
+        return ((byte[])certificateDer.Clone(), [.. chain]);
     }
 }
 

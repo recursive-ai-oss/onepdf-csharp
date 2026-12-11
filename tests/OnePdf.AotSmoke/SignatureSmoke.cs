@@ -77,9 +77,19 @@ internal static class SignatureSmoke
             three = ms.ToArray();
         }
 
-        using PdfDocument check = PdfDocument.Open(three);
+        // Signing from certificate bytes and a PKCS #8 key reads the certificate in managed code.
+        byte[] four;
+        using (PdfDocument doc = PdfDocument.Open(three, new PdfOpenOptions { AllowEditing = true }))
+        using (var ms = new System.IO.MemoryStream())
+        {
+            using RSA rsa = pki.RsaSigner.GetRSAPrivateKey()!;
+            doc.Sign(ms, PdfSigningCredential.FromPkcs8(pki.RsaSigner.RawData, rsa.ExportPkcs8PrivateKey(), [pki.Intermediate.RawData]), new PdfSigningOptions { FieldName = "FromBytes" });
+            four = ms.ToArray();
+        }
+
+        using PdfDocument check = PdfDocument.Open(four);
         PdfSignatureReport report = check.VerifySignatures(pki.Trusting());
-        return report.Signatures.Count == 3 && report.AllValid ? null : "signing: " + report.Summary + " " + string.Join("; ", report.Signatures.SelectMany(static s => s.Warnings));
+        return report.Signatures.Count == 4 && report.AllValid ? null : "signing: " + report.Summary + " " + string.Join("; ", report.Signatures.SelectMany(static s => s.Warnings));
     }
 
     private static byte[] DerSeq(byte[] token) => Der.Seq(Der.Seq(Der.Int(0)), token);

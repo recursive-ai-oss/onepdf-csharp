@@ -1,7 +1,6 @@
 using OnePdf.Security;
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using OnePdf.Internal;
 
@@ -259,7 +258,6 @@ public sealed partial class PdfDocument
     private (byte[] Buffer, int Length, PdfSigningResult Result) SignToMemory(PdfSigningCredential credential, PdfSigningOptions? options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(credential);
-        PdfCryptoProvider.RequireCertificates();
         options ??= new PdfSigningOptions();
         bool cades = options.Format == PdfSignatureFormat.PadesBaseline;
         if (!Enum.IsDefined(options.Format) || !Enum.IsDefined(options.RsaPadding))
@@ -556,7 +554,7 @@ public sealed partial class PdfDocument
         {
             string date = "D:" + when.UtcDateTime.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + "+00'00'";
             sig.SetEntry("M", PdfString.FromText(date));
-            string? name = so!.SignerName ?? job.Signer?.Certificate.GetNameInfo(X509NameType.SimpleName, false);
+            string? name = so!.SignerName ?? job.Signer?.SimpleName;
             if (!string.IsNullOrEmpty(name))
             {
                 sig.SetEntry("Name", PdfString.FromText(name));
@@ -642,7 +640,7 @@ public sealed partial class PdfDocument
             PdfRectangle visible = PdfRectangle.From(widget.Get("Rect")) ?? new PdfRectangle(0, 0, 0, 0);
             if (!visible.IsEmpty && (so!.Appearance is not null || widget.GetDictionary("AP") is null))
             {
-                BuildSignatureAppearance(widget, visible, so, job.Signer?.Certificate, when);
+                BuildSignatureAppearance(widget, visible, so, job.Signer?.SimpleName, when);
             }
 
             if (so!.Certify is not null)
@@ -745,7 +743,7 @@ public sealed partial class PdfDocument
     }
 
     // The visible look: an optional image on the left and wrapped text lines, in a Form XObject with the box's size.
-    private void BuildSignatureAppearance(PdfDictionary widget, PdfRectangle rect, PdfSigningOptions so, X509Certificate2? cert, DateTimeOffset when)
+    private void BuildSignatureAppearance(PdfDictionary widget, PdfRectangle rect, PdfSigningOptions so, string? certName, DateTimeOffset when)
     {
         PdfSignatureAppearance look = so.Appearance ?? new PdfSignatureAppearance();
         double w = rect.Width;
@@ -771,7 +769,7 @@ public sealed partial class PdfDocument
             left = 3 + area + 3;
         }
 
-        string signer = so.SignerName ?? cert?.GetNameInfo(X509NameType.SimpleName, false) ?? string.Empty;
+        string signer = so.SignerName ?? certName ?? string.Empty;
         IReadOnlyList<string> lines = look.Lines ?? DefaultLines(signer, so, when);
         string text = string.Join('\n', lines);
         double boxWidth = Math.Max(1, w - left - 3);

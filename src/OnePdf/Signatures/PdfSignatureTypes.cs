@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Security.Cryptography.X509Certificates;
+using OnePdf.Security;
 
 namespace OnePdf;
 
@@ -80,6 +81,12 @@ public enum PdfChainStatus
 
     /// <summary>There was no signer certificate to build a chain for.</summary>
     NotChecked,
+
+    /// <summary>
+    /// The platform has no X.509 chain support (<see cref="PdfCryptoProvider.SupportsCertificates"/> is false), so trust was not decided.
+    /// The signature and integrity checks still ran; the signer certificate's validity period is reported in the warnings.
+    /// </summary>
+    Unknown,
 }
 
 /// <summary>What is known about revocation of the certificates in a chain. OnePDF never fetches revocation data.</summary>
@@ -253,6 +260,9 @@ public sealed class PdfTimestampResult
     /// <summary>The authority's certificate, if found.</summary>
     public X509Certificate2? Certificate { get; internal set; }
 
+    /// <summary>The time-stamp authority's certificate as DER bytes, on every platform.</summary>
+    public byte[]? CertificateDer { get; internal set; }
+
     /// <summary>
     /// True when the imprint and signature are valid and the authority's certificate chain is <see cref="PdfChainStatus.Trusted"/> at <see cref="Time"/>
     /// (RFC 3161 2.3 and RFC 5280 6): a token from an authority the caller does not trust proves nothing about when the data existed.
@@ -299,6 +309,12 @@ public sealed class PdfSignatureVerification
 
     /// <summary>The signer's certificate, when it was found in the signature or the extra certificates.</summary>
     public X509Certificate2? SignerCertificate { get; internal set; }
+
+    /// <summary>The signer's certificate as DER bytes, when it was found; available on every platform, unlike <see cref="SignerCertificate"/> (null where the runtime has no X.509).</summary>
+    public byte[]? SignerCertificateDer { get; internal set; }
+
+    /// <summary>The signer certificate's subject common name (else organizational unit, else organization), read without the runtime's X.509; null when there is no certificate.</summary>
+    public string? SignerName { get; internal set; }
 
     /// <summary>What is known about revocation. Always <see cref="PdfRevocationStatus.NotChecked"/> unless a callback was given.</summary>
     public PdfRevocationStatus Revocation { get; internal set; }

@@ -14,7 +14,7 @@ internal static class SignatureVerifier
 {
     public static PdfSignatureVerification Verify(PdfSignature sig, PdfSignatureVerifyOptions options, CancellationToken ct)
     {
-        PdfCryptoProvider.RequireCertificates();
+        PdfCryptoProvider.RequirePublicKey();
         var v = new PdfSignatureVerification(sig) { RequireKeyUsage = options.RequireSigningKeyUsage };
         var warnings = new List<string>();
         ByteRangeInfo br = sig.Range;
@@ -77,7 +77,7 @@ internal static class SignatureVerifier
                 VerifyCms(v, contents, subFilter, RangeDigest, pool, options, warnings, ct);
             }
 
-            if (sig.Kind == PdfSignatureKind.Signature && v.SignerCertificate is null)
+            if (sig.Kind == PdfSignatureKind.Signature && v.SignerCertificateDer is null)
             {
                 v.Chain = PdfChainStatus.NotChecked;
             }
@@ -181,6 +181,8 @@ internal static class SignatureVerifier
         v.SignatureCheck = o.Signature;
         // The pool disposes its certificates when verification ends, so the caller gets an independent copy.
         v.SignerCertificate = o.Cert is null ? null : X509CertificateLoader.LoadCertificate(o.CertDer);
+        v.SignerCertificateDer = o.Info is null ? null : o.CertDer;
+        v.SignerName = o.Info?.SimpleName;
         v.DigestAlgorithm = o.DigestName;
         v.SignatureAlgorithm = o.SigName;
         v.UsesWeakAlgorithm |= o.Weak;
@@ -225,7 +227,7 @@ internal static class SignatureVerifier
             v.ValidationTimeSource = PdfValidationTimeSource.Now;
         }
 
-        if (o.Cert is not null)
+        if (o.Info is not null)
         {
             v.KeyUsage = o.KeyUsageProblem is null ? PdfCheckStatus.Valid : PdfCheckStatus.Invalid;
             if (o.KeyUsageProblem is not null)
@@ -233,7 +235,7 @@ internal static class SignatureVerifier
                 warnings.Add(o.KeyUsageProblem + (options.RequireSigningKeyUsage ? string.Empty : " (allowed by the options)"));
             }
 
-            ChainResult chain = BuildChain(o.Cert, pool, options, v.ValidationTime, warnings);
+            ChainResult chain = BuildChain(o, pool, options, v.ValidationTime, warnings);
             v.Chain = chain.Status;
             v.ChainElements = chain.Elements;
             v.Revocation = chain.Revocation;
@@ -249,6 +251,7 @@ internal static class SignatureVerifier
         public PdfCheckStatus Integrity = PdfCheckStatus.Invalid;
         public PdfCheckStatus Signature = PdfCheckStatus.Invalid;
         public X509Certificate2? Cert;
+        public ManagedCertificate? Info;
         public byte[] CertDer = [];
         public string? KeyUsageProblem;
         public string? DigestName;
@@ -284,9 +287,14 @@ internal static class SignatureVerifier
             warnings.Add("The signature uses SHA-1, which is weak.");
         }
 
-        o.Cert = pool.Find(si, out byte[] certDer);
-        o.CertDer = certDer;
-        if (o.Cert is null)
+        if (pool.Find(si) is { } found)
+        {
+            o.Cert = found.Cert;
+            o.Info = found.Info;
+            o.CertDer = found.Der;
+        }
+
+        if (o.Info is null)
         {
             warnings.Add("The signer's certificate is not in the signature or the extra certificates.");
         }
@@ -294,6 +302,7 @@ internal static class SignatureVerifier
         byte[]? expected = contentDigest(hash);
         bool integrityKnown = true;
         byte[] signedData;
+        bool prehashed = false;
         if (si.HasSignedAttributes)
         {
             CmsAttribute? md = si.FindSigned(Oids.MessageDigest);
@@ -331,7 +340,7 @@ internal static class SignatureVerifier
             // RFC 5652 5.4: the signature is over the DER encoding of the attributes as a SET OF.
             byte[] raw = si.SignedAttributesEncoded.ToArray();
             raw[0] = 0x31;
-            signedData = HashBytes(hash, raw);
+            signedData = raw;
         }
         else
         {
@@ -342,6 +351,7 @@ internal static class SignatureVerifier
             }
 
             signedData = expected;
+            prehashed = true;
             integrityKnown = false;
         }
 
@@ -411,7 +421,7 @@ internal static class SignatureVerifier
             return o;
         }
 
-        if (o.Cert is null)
+        if (o.Info is null)
         {
             o.Signature = PdfCheckStatus.NotChecked;
             if (!integrityKnown)
@@ -423,46 +433,84 @@ internal static class SignatureVerifier
         }
 
         bool ok = false;
+        bool unchecked_ = false;
+        ManagedCertificate info = o.Info;
+        PdfCryptoProvider provider = PdfCryptoProvider.Current;
         try
         {
             if (rsa)
             {
-                using RSA? key = o.Cert.GetRSAPublicKey();
-                if (key is null)
+                if (!info.IsRsa)
                 {
                     warnings.Add("The signer certificate does not hold an RSA key.");
                 }
                 else
                 {
-                    if (key.KeySize < 2048)
+                    if (info.KeyBits < 2048)
                     {
                         o.Weak = true;
-                        warnings.Add($"The signer's RSA key is only {key.KeySize} bits.");
+                        warnings.Add($"The signer's RSA key is only {info.KeyBits} bits.");
                     }
 
-                    ok = key.VerifyHash(signedData, si.Signature, hash, pss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1);
-                    if (!ok && pss)
+                    PdfRsaPadding padding = pss ? PdfRsaPadding.Pss : PdfRsaPadding.Pkcs1;
+                    if (prehashed)
+                    {
+                        if (provider is BclCryptoProvider)
+                        {
+                            ok = BclPublicKey.RsaVerifyDigest(info.SubjectPublicKeyInfo, hash, signedData, si.Signature, padding);
+                        }
+                        else
+                        {
+                            unchecked_ = true;
+                        }
+                    }
+                    else
+                    {
+                        ok = provider.RsaVerify(info.SubjectPublicKeyInfo, hash, signedData, si.Signature, padding);
+                    }
+
+                    if (!ok && !unchecked_ && pss)
                     {
                         warnings.Add($"RSASSA-PSS verification failed (salt length {saltLength}; the platform supports a salt as long as the hash).");
                     }
                 }
             }
-            else
+            else if (!info.IsEcdsa)
             {
-                using ECDsa? key = o.Cert.GetECDsaPublicKey();
-                if (key is null)
+                warnings.Add("The signer certificate does not hold an ECDSA key.");
+            }
+            else if (prehashed)
+            {
+                if (provider is BclCryptoProvider)
                 {
-                    warnings.Add("The signer certificate does not hold an ECDSA key.");
+                    ok = BclPublicKey.EcdsaVerifyDigest(info.SubjectPublicKeyInfo, signedData, si.Signature);
                 }
                 else
                 {
-                    ok = key.VerifyHash(signedData, si.Signature, DSASignatureFormat.Rfc3279DerSequence);
+                    unchecked_ = true;
                 }
             }
+            else
+            {
+                ok = provider.EcdsaVerify(info.SubjectPublicKeyInfo, hash, signedData, si.Signature);
+            }
+        }
+        catch (PdfCryptoUnavailableException e)
+        {
+            unchecked_ = true;
+            warnings.Add("The signature could not be checked: " + e.Message);
         }
         catch (Exception e) when (e is CryptographicException or ArgumentException)
         {
             warnings.Add("The signature could not be verified: " + e.Message);
+        }
+
+        if (unchecked_)
+        {
+            warnings.Add("The signature was made without signed attributes and needs a digest-level check, which this platform's crypto provider does not offer; it was not checked.");
+            o.Signature = PdfCheckStatus.NotChecked;
+            o.Integrity = PdfCheckStatus.NotChecked;
+            return o;
         }
 
         o.Signature = ok ? PdfCheckStatus.Valid : PdfCheckStatus.Invalid;
@@ -482,52 +530,17 @@ internal static class SignatureVerifier
             o.Signature = PdfCheckStatus.Invalid;
         }
 
-        o.KeyUsageProblem = KeyUsageProblem(o.Cert);
+        o.KeyUsageProblem = o.Info.KeyUsageProblem();
 
         return o;
     }
 
     // Purposes under which a certificate may sign a document: none stated, or one of these (ISO 32000-2 12.8.3, RFC 5280 4.2.1.12,
     // RFC 9336). A certificate limited to other purposes (time-stamping, TLS server, code signing) is not a document signer's.
-    private static readonly string[] DocumentSigningPurposes =
+    internal static readonly string[] DocumentSigningPurposes =
     [
         "2.5.29.37.0", "1.3.6.1.5.5.7.3.4", "1.2.840.113583.1.1.5", "1.3.6.1.4.1.311.10.3.12", "1.3.6.1.5.5.7.3.36",
     ];
-
-    /// <summary>Why this certificate may not sign documents (RFC 5280 4.2.1.3 key usage, 4.2.1.12 extended key usage), or null.</summary>
-    internal static string? KeyUsageProblem(X509Certificate2 cert)
-    {
-        try
-        {
-            foreach (X509Extension ext in cert.Extensions)
-            {
-                if (ext is X509KeyUsageExtension ku && (ku.KeyUsages & (X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation)) == 0)
-                {
-                    return "The signer certificate's key usage does not include digitalSignature or nonRepudiation.";
-                }
-
-                if (ext is X509EnhancedKeyUsageExtension eku && eku.EnhancedKeyUsages.Count > 0)
-                {
-                    bool ok = false;
-                    foreach (Oid oid in eku.EnhancedKeyUsages)
-                    {
-                        ok |= oid.Value is not null && Array.IndexOf(DocumentSigningPurposes, oid.Value) >= 0;
-                    }
-
-                    if (!ok)
-                    {
-                        return "The signer certificate's extended key usage does not allow signing documents.";
-                    }
-                }
-            }
-
-            return null;
-        }
-        catch (Exception e) when (e is CryptographicException or ArgumentException)
-        {
-            return "The signer certificate's extensions could not be read.";
-        }
-    }
 
     // Returns false when an ESS signing-certificate attribute exists and does not match the certificate.
     private static bool CheckSigningCertificate(CmsSignerInfo si, byte[] certDer, List<string> warnings)
@@ -684,6 +697,7 @@ internal static class SignatureVerifier
         v.Integrity = ts.Imprint;
         v.SignatureCheck = ts.Signature;
         v.SignerCertificate = ts.Certificate;
+        v.SignerCertificateDer = ts.CertificateDer;
         v.Chain = ts.Chain;
         v.ChainElements = ts.ChainElements;
         v.ClaimedSigningTime = ts.Time;
@@ -751,25 +765,18 @@ internal static class SignatureVerifier
         SignerOutcome o = CheckSigner(sd, sd.Signers[0], name => HashBytes(name, content), tokenPool, w);
         r.Signature = o.Integrity == PdfCheckStatus.Valid ? o.Signature : PdfCheckStatus.Invalid;
         r.Certificate = o.Cert is null ? null : X509CertificateLoader.LoadCertificate(o.CertDer);
-        if (o.Cert is not null)
+        r.CertificateDer = o.Info is null ? null : o.CertDer;
+        if (o.Info is not null)
         {
             bool timestamping = false;
-            try
-            {
-                foreach (X509Extension ext in o.Cert.Extensions)
-                {
-                    if (ext is X509EnhancedKeyUsageExtension eku)
-                    {
-                        foreach (Oid oid in eku.EnhancedKeyUsages)
-                        {
-                            timestamping |= oid.Value == "1.3.6.1.5.5.7.3.8";
-                        }
-                    }
-                }
-            }
-            catch (Exception e) when (e is CryptographicException or ArgumentException)
+            if (o.Info.ExtensionsDamaged)
             {
                 w.Add("The time-stamp authority's certificate extensions could not be read.");
+            }
+
+            foreach (string purpose in o.Info.ExtendedKeyUsage ?? [])
+            {
+                timestamping |= purpose == "1.3.6.1.5.5.7.3.8";
             }
 
             if (!timestamping)
@@ -779,7 +786,7 @@ internal static class SignatureVerifier
                 r.Signature = PdfCheckStatus.Invalid;
             }
 
-            ChainResult chain = BuildChain(o.Cert, tokenPool, options, options.ValidationTime ?? genTime, w);
+            ChainResult chain = BuildChain(o, tokenPool, options, options.ValidationTime ?? genTime, w);
             r.Chain = chain.Status;
             r.ChainElements = chain.Elements;
         }
@@ -796,8 +803,25 @@ internal static class SignatureVerifier
         public PdfRevocationStatus Revocation;
     }
 
-    private static ChainResult BuildChain(X509Certificate2 leaf, CertPool pool, PdfSignatureVerifyOptions options, DateTimeOffset time, List<string> warnings)
+    private static ChainResult BuildChain(SignerOutcome signer, CertPool pool, PdfSignatureVerifyOptions options, DateTimeOffset time, List<string> warnings)
     {
+        if (signer.Cert is not { } leaf)
+        {
+            // No runtime X.509: the chain is not built, and trust is reported as undecided rather than guessed.
+            ManagedCertificate info = signer.Info!;
+            if (time < info.NotBefore)
+            {
+                warnings.Add("The signer certificate was not yet valid at the validation time.");
+            }
+            else if (time > info.NotAfter)
+            {
+                warnings.Add("The signer certificate had expired at the validation time.");
+            }
+
+            warnings.Add("This platform has no X.509 chain support, so the certificate chain and its trust were not checked.");
+            return new ChainResult { Status = PdfChainStatus.Unknown };
+        }
+
         ChainResult result = TryChain(leaf, pool, options, time, systemStore: false, warnings);
         if (result.Status != PdfChainStatus.Trusted && options.UseSystemTrustStore && options.TrustAnchors.Count > 0)
         {
@@ -864,7 +888,7 @@ internal static class SignatureVerifier
 
         foreach (CertPool.Entry e in pool.Entries)
         {
-            policy.ExtraStore.Add(e.Cert);
+            policy.ExtraStore.Add(e.Cert!);
         }
 
         X509ChainStatusFlags flags = X509ChainStatusFlags.NoError;
@@ -980,18 +1004,16 @@ internal static class SignatureVerifier
             AddDer(e.Der);
         }
 
-        public X509Certificate2? Find(CmsSignerInfo si, out byte[] der)
+        public Entry? Find(CmsSignerInfo si)
         {
             foreach (Entry e in Entries)
             {
                 if (e.Identity.Matches(si))
                 {
-                    der = e.Der;
-                    return e.Cert;
+                    return e;
                 }
             }
 
-            der = [];
             return null;
         }
 
@@ -999,7 +1021,7 @@ internal static class SignatureVerifier
         {
             foreach (Entry e in Entries)
             {
-                e.Cert.Dispose();
+                e.Cert?.Dispose();
             }
 
             Entries.Clear();
@@ -1015,25 +1037,35 @@ internal static class SignatureVerifier
                 }
             }
 
-            X509Certificate2? cert = null;
-            try
+            if (!ManagedCertificate.TryParse(der, out ManagedCertificate? info))
             {
-                cert = X509CertificateLoader.LoadCertificate(der);
-                if (!IsUsable(cert))
+                _warn.Add("A certificate in the signature could not be parsed and was ignored.");
+                return;
+            }
+
+            // The runtime's X.509 object is only made where the runtime has X.509 (it is what chain building needs).
+            X509Certificate2? cert = null;
+            if (PdfCryptoProvider.Current.SupportsCertificates)
+            {
+                try
                 {
-                    cert.Dispose();
-                    _warn.Add("A certificate in the signature is damaged and was ignored.");
+                    cert = X509CertificateLoader.LoadCertificate(der);
+                    if (!IsUsable(cert))
+                    {
+                        cert.Dispose();
+                        _warn.Add("A certificate in the signature is damaged and was ignored.");
+                        return;
+                    }
+                }
+                catch (Exception e) when (e is CryptographicException or ArgumentException)
+                {
+                    cert?.Dispose();
+                    _warn.Add("A certificate in the signature could not be parsed and was ignored.");
                     return;
                 }
+            }
 
-                _ = CertificateIdentity.TryParse(der, out CertificateIdentity id);
-                Entries.Add(new Entry(cert, der, id));
-            }
-            catch (Exception e) when (e is CryptographicException or ArgumentException)
-            {
-                cert?.Dispose();
-                _warn.Add("A certificate in the signature could not be parsed and was ignored.");
-            }
+            Entries.Add(new Entry(cert, der, info!.Identity, info));
         }
 
         /// <summary>
@@ -1070,7 +1102,7 @@ internal static class SignatureVerifier
             }
         }
 
-        internal readonly record struct Entry(X509Certificate2 Cert, byte[] Der, CertificateIdentity Identity);
+        internal readonly record struct Entry(X509Certificate2? Cert, byte[] Der, CertificateIdentity Identity, ManagedCertificate Info);
     }
 
     // ---- Hashing --------------------------------------------------------------------------------------------------------

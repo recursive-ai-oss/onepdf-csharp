@@ -1,6 +1,5 @@
 using OnePdf.Security;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 
 namespace OnePdf.Asn1;
 
@@ -52,7 +51,7 @@ internal static class CmsWriter
     /// decides the members: <c>contentType</c> and <c>messageDigest</c> always; <c>signingCertificateV2</c> for CAdES;
     /// <c>signingTime</c> only for the legacy profile (ETSI EN 319 142-1 6.3 leaves the time to the PDF dictionary).
     /// </summary>
-    public static byte[] SignedAttributes(byte[] messageDigest, X509Certificate2 signer, bool cades, DateTimeOffset? signingTime)
+    public static byte[] SignedAttributes(byte[] messageDigest, byte[] signerDer, bool cades, DateTimeOffset? signingTime)
     {
         var attrs = new List<byte[]>
         {
@@ -61,7 +60,7 @@ internal static class CmsWriter
         };
         if (cades)
         {
-            attrs.Add(Attribute(Oids.SigningCertificateV2, SigningCertificateV2(signer)));
+            attrs.Add(Attribute(Oids.SigningCertificateV2, SigningCertificateV2(signerDer)));
         }
 
         if (signingTime is { } t)
@@ -73,12 +72,12 @@ internal static class CmsWriter
     }
 
     // RFC 5035 3: ESSCertIDv2 with the default SHA-256 left out of the encoding, and the issuer and serial number of the certificate.
-    private static byte[] SigningCertificateV2(X509Certificate2 signer)
+    private static byte[] SigningCertificateV2(byte[] signerDer)
     {
-        byte[] certHash = PdfCryptoProvider.Current.ComputeHash(HashAlgorithmName.SHA256, signer.RawData);
-        if (!CertificateIdentity.TryParse(signer.RawData, out CertificateIdentity id))
+        byte[] certHash = PdfCryptoProvider.Current.ComputeHash(HashAlgorithmName.SHA256, signerDer);
+        if (!CertificateIdentity.TryParse(signerDer, out CertificateIdentity id))
         {
-            throw new ArgumentException("The signer certificate cannot be parsed.", nameof(signer));
+            throw new ArgumentException("The signer certificate cannot be parsed.", nameof(signerDer));
         }
 
         byte[] issuerSerial = DerWriter.Sequence(
@@ -92,18 +91,18 @@ internal static class CmsWriter
     /// The complete <c>ContentInfo</c> holding the detached <c>SignedData</c>.
     /// </summary>
     /// <param name="hash">The digest algorithm.</param>
-    /// <param name="signer">The signer's certificate; it is also the first certificate embedded.</param>
+    /// <param name="signerDer">The signer's DER certificate; it is also the first certificate embedded.</param>
     /// <param name="chain">Further certificates to embed; duplicates of the signer's are skipped.</param>
     /// <param name="signedAttributes">The result of <see cref="SignedAttributes"/>.</param>
     /// <param name="signatureAlgorithm">The result of <see cref="SignatureAlgorithm"/>.</param>
     /// <param name="signature">The signature value over <paramref name="signedAttributes"/>.</param>
     /// <param name="timestampToken">A DER time-stamp token to carry as the <c>signatureTimeStampToken</c> unsigned attribute, or null.</param>
-    public static byte[] SignedData(HashAlgorithmName hash, X509Certificate2 signer, IReadOnlyList<X509Certificate2> chain, byte[] signedAttributes,
+    public static byte[] SignedData(HashAlgorithmName hash, byte[] signerDer, IReadOnlyList<byte[]> chain, byte[] signedAttributes,
         byte[] signatureAlgorithm, byte[] signature, byte[]? timestampToken)
     {
-        if (!CertificateIdentity.TryParse(signer.RawData, out CertificateIdentity id))
+        if (!CertificateIdentity.TryParse(signerDer, out CertificateIdentity id))
         {
-            throw new ArgumentException("The signer certificate cannot be parsed.", nameof(signer));
+            throw new ArgumentException("The signer certificate cannot be parsed.", nameof(signerDer));
         }
 
         var signerInfo = new List<byte[]>
@@ -120,10 +119,9 @@ internal static class CmsWriter
             signerInfo.Add(DerWriter.Tlv(0xA1, Attribute(Oids.SignatureTimeStampToken, timestampToken)));
         }
 
-        var certs = new List<byte[]> { signer.RawData };
-        foreach (X509Certificate2 c in chain)
+        var certs = new List<byte[]> { signerDer };
+        foreach (byte[] raw in chain)
         {
-            byte[] raw = c.RawData;
             if (!certs.Exists(x => x.AsSpan().SequenceEqual(raw)))
             {
                 certs.Add(raw);

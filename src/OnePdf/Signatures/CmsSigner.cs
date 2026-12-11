@@ -13,10 +13,17 @@ internal sealed class CmsSigner
 {
     private readonly PdfSigningCredential _credential;
     private readonly int _keyBits;
+    private readonly byte[] _certDer;
+    private readonly byte[] _spki;
+    private readonly IReadOnlyList<byte[]> _chainDer;
 
-    private CmsSigner(PdfSigningCredential credential, PdfSigningKeyType keyType, int keyBits, HashAlgorithmName hash, PdfRsaPadding padding, bool cades)
+    private CmsSigner(PdfSigningCredential credential, ManagedCertificate cert, PdfSigningKeyType keyType, int keyBits, HashAlgorithmName hash, PdfRsaPadding padding, bool cades)
     {
         _credential = credential;
+        _certDer = cert.Der;
+        _spki = cert.SubjectPublicKeyInfo;
+        _chainDer = credential.ChainDer;
+        SimpleName = cert.SimpleName;
         KeyType = keyType;
         _keyBits = keyBits;
         Hash = hash;
@@ -32,7 +39,8 @@ internal sealed class CmsSigner
 
     public bool Cades { get; }
 
-    public X509Certificate2 Certificate => _credential.Certificate;
+    /// <summary>The certificate's subject name for the visible appearance and the signer name.</summary>
+    public string SimpleName { get; }
 
     /// <summary>Checks the credential against the options before anything in the document is touched.</summary>
     public static CmsSigner Create(PdfSigningCredential credential, HashAlgorithmName hash, PdfRsaPadding padding, bool cades)
@@ -42,54 +50,73 @@ internal sealed class CmsSigner
             throw new PdfSigningException(PdfSigningError.UnsupportedAlgorithm, "The digest must be SHA-256, SHA-384 or SHA-512.");
         }
 
-        X509Certificate2 cert = credential.Certificate;
-        // Certificate bytes can be accepted and only fail when read (macOS); find out now, before the document is touched.
-        bool readable = Internal.SignatureVerifier.CertPool.IsUsable(cert);
-        foreach (X509Certificate2 c in credential.Chain)
+        // A runtime certificate needs the runtime's X.509 support; certificate bytes need only the provider's RSA or ECDSA.
+        bool runtimeCert = credential.DerBytes is null;
+        if (runtimeCert)
         {
-            readable &= Internal.SignatureVerifier.CertPool.IsUsable(c);
+            PdfCryptoProvider.RequireCertificates();
         }
 
-        if (!readable)
+        PdfCryptoProvider.RequirePublicKey();
+        if (runtimeCert)
         {
-            throw new PdfSigningException(PdfSigningError.UnsupportedAlgorithm, "The signer certificate or a chain certificate is damaged and cannot be read.");
+            // Certificate bytes can be accepted and only fail when read (macOS); find out now, before the document is touched.
+            bool readable = Internal.SignatureVerifier.CertPool.IsUsable(credential.Certificate);
+            foreach (X509Certificate2 c in credential.Chain)
+            {
+                readable &= Internal.SignatureVerifier.CertPool.IsUsable(c);
+            }
+
+            if (!readable)
+            {
+                throw new PdfSigningException(PdfSigningError.UnsupportedAlgorithm, "The signer certificate or a chain certificate is damaged and cannot be read.");
+            }
+        }
+
+        if (!ManagedCertificate.TryParse(credential.CertificateDer, out ManagedCertificate? cert))
+        {
+            throw new PdfSigningException(PdfSigningError.UnsupportedAlgorithm, "The signer certificate cannot be read as an X.509 certificate.");
         }
 
         PdfSigningKeyType type;
-        int bits;
-        using (RSA? rsa = cert.GetRSAPublicKey())
+        int bits = cert!.KeyBits;
+        if (cert.IsRsa)
         {
-            if (rsa is not null)
+            type = PdfSigningKeyType.Rsa;
+        }
+        else if (cert.IsEcdsa)
+        {
+            type = PdfSigningKeyType.Ecdsa;
+            if (bits == 0 && runtimeCert)
             {
-                type = PdfSigningKeyType.Rsa;
-                bits = rsa.KeySize;
+                using ECDsa? ec = credential.Certificate.GetECDsaPublicKey();
+                bits = ec?.KeySize ?? 0;
             }
-            else
-            {
-                using ECDsa? ec = cert.GetECDsaPublicKey();
-                if (ec is null)
-                {
-                    throw new PdfSigningException(PdfSigningError.UnsupportedAlgorithm, "Only RSA and ECDSA certificates can sign.");
-                }
 
-                type = PdfSigningKeyType.Ecdsa;
-                bits = ec.KeySize;
+            if (bits == 0)
+            {
+                throw new PdfSigningException(PdfSigningError.UnsupportedAlgorithm, "The signer certificate's elliptic curve is not supported.");
             }
         }
-
-        if (credential.External is null)
+        else
         {
+            throw new PdfSigningException(PdfSigningError.UnsupportedAlgorithm, "Only RSA and ECDSA certificates can sign.");
+        }
+
+        if (credential.External is null && credential.PrivateKeyPkcs8 is null)
+        {
+            X509Certificate2 x = credential.Certificate;
             bool usable = false;
             try
             {
-                if (cert.HasPrivateKey && type == PdfSigningKeyType.Rsa)
+                if (x.HasPrivateKey && type == PdfSigningKeyType.Rsa)
                 {
-                    using RSA? key = cert.GetRSAPrivateKey();
+                    using RSA? key = x.GetRSAPrivateKey();
                     usable = key is not null;
                 }
-                else if (cert.HasPrivateKey)
+                else if (x.HasPrivateKey)
                 {
-                    using ECDsa? key = cert.GetECDsaPrivateKey();
+                    using ECDsa? key = x.GetECDsaPrivateKey();
                     usable = key is not null;
                 }
             }
@@ -104,17 +131,17 @@ internal sealed class CmsSigner
             }
         }
 
-        return new CmsSigner(credential, type, bits, hash, padding, cades);
+        return new CmsSigner(credential, cert, type, bits, hash, padding, cades);
     }
 
     /// <summary>A generous guess of the DER size of the CMS, so that the placeholder in <c>/Contents</c> fits it.</summary>
     public int EstimateBytes(bool withTimestamp)
     {
         long total = 1800;
-        total += _credential.Certificate.RawData.Length;
-        foreach (X509Certificate2 c in _credential.Chain)
+        total += _certDer.Length;
+        foreach (byte[] c in _chainDer)
         {
-            total += c.RawData.Length;
+            total += c.Length;
         }
 
         total += KeyType == PdfSigningKeyType.Rsa ? (_keyBits + 7) / 8 : (2 * ((_keyBits + 7) / 8)) + 16;
@@ -128,7 +155,7 @@ internal sealed class CmsSigner
     /// </summary>
     public byte[] Build(byte[] contentDigest, DateTimeOffset signingTime, PdfTimestampCallback? timestamp, CancellationToken ct)
     {
-        byte[] attrs = CmsWriter.SignedAttributes(contentDigest, Certificate, Cades, Cades ? null : signingTime);
+        byte[] attrs = CmsWriter.SignedAttributes(contentDigest, _certDer, Cades, Cades ? null : signingTime);
         byte[] signature = SignAttributes(attrs);
         ct.ThrowIfCancellationRequested();
         byte[]? token = null;
@@ -138,7 +165,7 @@ internal sealed class CmsSigner
         }
 
         byte[] algorithm = CmsWriter.SignatureAlgorithm(KeyType, Padding, Hash);
-        return CmsWriter.SignedData(Hash, Certificate, _credential.Chain, attrs, algorithm, signature, token);
+        return CmsWriter.SignedData(Hash, _certDer, _chainDer, attrs, algorithm, signature, token);
     }
 
     private byte[] SignatureHash(byte[] signature) => PdfCryptoProvider.Current.ComputeHash(Hash, signature);
@@ -173,14 +200,19 @@ internal sealed class CmsSigner
                     ?? throw new PdfSigningException(PdfSigningError.SignerFailed, "The external signer returned null.");
                 signature = KeyType == PdfSigningKeyType.Ecdsa ? EcdsaToDer(raw) : raw;
             }
+            else if (_credential.PrivateKeyPkcs8 is { } pkcs8)
+            {
+                PdfCryptoProvider p = PdfCryptoProvider.Current;
+                signature = KeyType == PdfSigningKeyType.Rsa ? p.RsaSign(pkcs8, Hash, attributes, Padding) : p.EcdsaSign(pkcs8, Hash, attributes);
+            }
             else if (KeyType == PdfSigningKeyType.Rsa)
             {
-                using RSA rsa = Certificate.GetRSAPrivateKey()!;
+                using RSA rsa = _credential.Certificate.GetRSAPrivateKey()!;
                 signature = rsa.SignData(attributes, Hash, ToBcl(Padding));
             }
             else
             {
-                using ECDsa ec = Certificate.GetECDsaPrivateKey()!;
+                using ECDsa ec = _credential.Certificate.GetECDsaPrivateKey()!;
                 signature = ec.SignData(attributes, Hash, DSASignatureFormat.Rfc3279DerSequence);
             }
 
@@ -199,25 +231,8 @@ internal sealed class CmsSigner
 
     private bool VerifyOwn(byte[] attributes, byte[] signature)
     {
-        try
-        {
-            if (KeyType == PdfSigningKeyType.Rsa)
-            {
-                using RSA rsa = Certificate.GetRSAPublicKey()!;
-                return rsa.VerifyData(attributes, signature, Hash, ToBcl(Padding));
-            }
-
-            using ECDsa ec = Certificate.GetECDsaPublicKey()!;
-            return ec.VerifyData(attributes, signature, Hash, DSASignatureFormat.Rfc3279DerSequence);
-        }
-        catch (CryptographicException)
-        {
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
+        PdfCryptoProvider p = PdfCryptoProvider.Current;
+        return KeyType == PdfSigningKeyType.Rsa ? p.RsaVerify(_spki, Hash, attributes, signature, Padding) : p.EcdsaVerify(_spki, Hash, attributes, signature);
     }
 
     private static RSASignaturePadding ToBcl(PdfRsaPadding p) => p == PdfRsaPadding.Pss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1;
