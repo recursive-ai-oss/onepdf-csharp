@@ -21,8 +21,8 @@ published benchmark. Untrusted files are read through safe, bounds-checked code 
   ([how it is measured](docs/benchmarks.md#text-extraction-quality)).
 - **It opens what is out there.** Cross-reference tables and streams, hybrid and incremental files, encryption up to
   AES-256, and a documented repair chain for broken files that records every fix as a diagnostic
-  ([repair rules](docs/repair.md)). In a sweep of over 13,000 public files it opened 20 that PdfPig could not, and nothing the other
-  opened that it did not.
+  ([repair rules](docs/repair.md)). In a sweep of over 13,000 public files it opened every file PdfPig opened, plus 20 that PdfPig
+  could not.
 - **One library from reading to writing.** Edit, merge and split, fill and flatten forms, redact, sign (PAdES), write
   PDF/A and tagged PDF/UA, convert existing files to PDF/A, and lay out new documents in code with
   `RecursiveAI.OnePdf.Layout`: 4.7× faster than MigraDoc on a 50-page report, with a sixth of the allocation
@@ -62,6 +62,8 @@ foreach (PdfPageText page in doc.ExtractText())
 Create a document with `RecursiveAI.OnePdf.Layout`:
 
 ```csharp
+using OnePdf.Layout;
+
 LayoutDocument.Compose(doc =>
 {
     doc.Title("Hello");
