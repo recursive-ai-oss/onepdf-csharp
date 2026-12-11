@@ -31,9 +31,9 @@ internal static class StandardSecurityHandler
         {
             return AuthenticateCore(parameters, documentId, password ?? string.Empty);
         }
-        catch (PlatformNotSupportedException e)
+        catch (Exception e) when (e is PlatformNotSupportedException or PdfCryptoUnavailableException)
         {
-            throw new SecurityUnsupportedException("This runtime has no AES, MD5 or SHA implementation, so the document cannot be decrypted.", e);
+            throw new SecurityUnsupportedException("This runtime has no AES or SHA implementation and no PdfCryptoProvider is set, so the document cannot be decrypted.", e);
         }
     }
 
@@ -475,7 +475,7 @@ internal static class StandardSecurityHandler
         try
         {
             // R 5 is the plain SHA-256 of Algorithm 2.A (Adobe extension level 3); R 6 is Algorithm 2.B.
-            return r == 5 ? SHA256.HashData(input) : Hash2B(input, password.Length, udata);
+            return r == 5 ? PdfCryptoProvider.Current.ComputeHash(HashAlgorithmName.SHA256, input) : Hash2B(input, password.Length, udata);
         }
         finally
         {
@@ -486,10 +486,10 @@ internal static class StandardSecurityHandler
     // Algorithm 2.B. `input` is password + salt + udata; the loop re-uses the password and udata slices.
     private static byte[] Hash2B(byte[] input, int passwordLength, ReadOnlySpan<byte> udata)
     {
-        byte[] k = SHA256.HashData(input);
+        PdfCryptoProvider crypto = PdfCryptoProvider.Current;
+        byte[] k = crypto.ComputeHash(HashAlgorithmName.SHA256, input);
         int unitMax = passwordLength + 64 + udata.Length;
         byte[] k1 = new byte[64 * unitMax];
-        using Aes aes = Aes.Create();
         try
         {
             int round = 0;
@@ -506,7 +506,7 @@ internal static class StandardSecurityHandler
                     one.CopyTo(k1.AsSpan(i * unit, unit));
                 }
 
-                e = AesCbc.EncryptNoPadding(aes, k.AsSpan(0, 16), k.AsSpan(16, 16), k1.AsSpan(0, 64 * unit));
+                e = AesCbc.EncryptNoPadding(k.AsSpan(0, 16), k.AsSpan(16, 16), k1.AsSpan(0, 64 * unit));
 
                 // The first 16 bytes as a big-endian number mod 3 equal their byte sum mod 3 (256 = 1 mod 3).
                 int sum = 0;
@@ -517,9 +517,9 @@ internal static class StandardSecurityHandler
 
                 byte[] next = (sum % 3) switch
                 {
-                    0 => SHA256.HashData(e),
-                    1 => SHA384.HashData(e),
-                    _ => SHA512.HashData(e),
+                    0 => crypto.ComputeHash(HashAlgorithmName.SHA256, e),
+                    1 => crypto.ComputeHash(HashAlgorithmName.SHA384, e),
+                    _ => crypto.ComputeHash(HashAlgorithmName.SHA512, e),
                 };
                 CryptographicOperations.ZeroMemory(k);
                 k = next;

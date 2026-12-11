@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using OnePdf.FontData;
 using OnePdf.FontPrograms;
@@ -231,14 +230,14 @@ internal static class PdfAPreparer
         // Six capital letters from a hash of the font and the glyphs, so the same inputs always give the same name.
         private static string SubsetTag(byte[] source, List<int> glyphs)
         {
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            sha.AppendData(SHA256.HashData(source));
+            var sha = new ManagedSha256();
+            sha.Append(ManagedSha256.Hash(source));
             foreach (int g in glyphs)
             {
-                sha.AppendData(BitConverter.GetBytes(g));
+                sha.Append(BitConverter.GetBytes(g));
             }
 
-            byte[] h = sha.GetHashAndReset();
+            byte[] h = sha.Finish();
             var chars = new char[6];
             for (int i = 0; i < 6; i++)
             {

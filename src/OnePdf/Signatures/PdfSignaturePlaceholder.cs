@@ -1,3 +1,4 @@
+using OnePdf.Security;
 using System.Buffers;
 using System.Security.Cryptography;
 
@@ -160,7 +161,7 @@ public static class PdfSignatureHole
         byte[] rented = ArrayPool<byte>.Shared.Rent(1 << 16);
         try
         {
-            using IncrementalHash h = IncrementalHash.CreateHash(hash);
+            using PdfIncrementalHash h = PdfCryptoProvider.Current.CreateIncrementalHash(hash);
             Feed(output, h, rented, 0, holeStart);
             Feed(output, h, rented, holeEnd, output.Length - holeEnd);
             return h.GetHashAndReset();
@@ -174,7 +175,7 @@ public static class PdfSignatureHole
 
     private const int MaxCapacity = 4 << 20;
 
-    private static void Feed(Stream s, IncrementalHash h, byte[] buffer, long start, long length)
+    private static void Feed(Stream s, PdfIncrementalHash h, byte[] buffer, long start, long length)
     {
         s.Position = start;
         while (length > 0)
@@ -185,7 +186,7 @@ public static class PdfSignatureHole
                 throw new EndOfStreamException();
             }
 
-            h.AppendData(buffer, 0, n);
+            h.Append(buffer.AsSpan(0, n));
             length -= n;
         }
     }

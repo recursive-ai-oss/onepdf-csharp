@@ -2,7 +2,6 @@ using System.Linq;
 using OnePdf.Forms;
 using System.Buffers;
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
 using OnePdf.Content;
 using OnePdf.PdfFonts;
@@ -1710,7 +1709,7 @@ internal sealed class ContentRedactor : PdfDevice, IContentTap
     {
         byte[] bytes = child.Out.ToArray();
         string sig = child.Res.Owned is null ? string.Empty : "r";
-        string key = (original?.Reference?.Number ?? -1).ToString(CultureInfo.InvariantCulture) + ":" + Convert.ToHexString(SHA256.HashData(bytes)) + sig;
+        string key = (original?.Reference?.Number ?? -1).ToString(CultureInfo.InvariantCulture) + ":" + Convert.ToHexString(ManagedSha256.Hash(bytes)) + sig;
         if (child.Res.Owned is null && _variants.TryGetValue(key, out PdfReference? known))
         {
             return known;

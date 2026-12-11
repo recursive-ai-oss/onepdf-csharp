@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using OnePdf.FontData;
 using OnePdf.FontPrograms;
@@ -734,19 +733,19 @@ internal static class FontEmbedder
     // Six capital letters from a hash of the program, the glyphs, the widths and the name, so equal inputs give equal names (ISO 32000-2 9.6.4).
     private static string SubsetTag(ReadOnlySpan<byte> source, List<int> glyphs, Dictionary<int, int> advances, string name)
     {
-        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        sha.AppendData(SHA256.HashData(source));
-        sha.AppendData(Encoding.UTF8.GetBytes(name));
+        var sha = new ManagedSha256();
+        sha.Append(ManagedSha256.Hash(source));
+        sha.Append(Encoding.UTF8.GetBytes(name));
         Span<byte> buf = stackalloc byte[4];
         foreach (int g in glyphs)
         {
             BinaryPrimitives.WriteInt32LittleEndian(buf, g);
-            sha.AppendData(buf);
+            sha.Append(buf);
             BinaryPrimitives.WriteInt32LittleEndian(buf, advances.TryGetValue(g, out int a) ? a : -1);
-            sha.AppendData(buf);
+            sha.Append(buf);
         }
 
-        byte[] h = sha.GetHashAndReset();
+        byte[] h = sha.Finish();
         var chars = new char[6];
         for (int i = 0; i < 6; i++)
         {

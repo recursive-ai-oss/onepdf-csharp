@@ -1,3 +1,4 @@
+using OnePdf.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
@@ -74,7 +75,7 @@ internal static class CmsWriter
     // RFC 5035 3: ESSCertIDv2 with the default SHA-256 left out of the encoding, and the issuer and serial number of the certificate.
     private static byte[] SigningCertificateV2(X509Certificate2 signer)
     {
-        byte[] certHash = SHA256.HashData(signer.RawData);
+        byte[] certHash = PdfCryptoProvider.Current.ComputeHash(HashAlgorithmName.SHA256, signer.RawData);
         if (!CertificateIdentity.TryParse(signer.RawData, out CertificateIdentity id))
         {
             throw new ArgumentException("The signer certificate cannot be parsed.", nameof(signer));

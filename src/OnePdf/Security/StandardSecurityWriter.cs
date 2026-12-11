@@ -118,19 +118,19 @@ internal static class StandardSecurityWriter
 
     private static NewEncryption CreateR6(PdfEncryptionOptions o, string owner, int p)
     {
-        byte[] fileKey = RandomNumberGenerator.GetBytes(32);
+        byte[] fileKey = RandomBytes(32);
         byte[] user = PasswordPreparation.ForAes256(o.UserPassword)[0];
         byte[] own = PasswordPreparation.ForAes256(owner)[0];
 
         // Algorithm 8: /U, /UE.
-        byte[] uSalt = RandomNumberGenerator.GetBytes(16);
+        byte[] uSalt = RandomBytes(16);
         byte[] u = new byte[48];
         StandardSecurityHandler.Hash(user, uSalt.AsSpan(0, 8), [], 6).CopyTo(u, 0);
         uSalt.CopyTo(u, 32);
         byte[] ue = WrapFileKey(user, uSalt.AsSpan(8, 8), [], fileKey);
 
         // Algorithm 9: /O, /OE, which also hash the 48 bytes of /U.
-        byte[] oSalt = RandomNumberGenerator.GetBytes(16);
+        byte[] oSalt = RandomBytes(16);
         byte[] oValue = new byte[48];
         StandardSecurityHandler.Hash(own, oSalt.AsSpan(0, 8), u, 6).CopyTo(oValue, 0);
         oSalt.CopyTo(oValue, 32);
@@ -147,7 +147,7 @@ internal static class StandardSecurityWriter
         perms[9] = (byte)'a';
         perms[10] = (byte)'d';
         perms[11] = (byte)'b';
-        RandomNumberGenerator.Fill(perms.AsSpan(12, 4));
+        PdfCryptoProvider.Current.FillRandom(perms.AsSpan(12, 4));
 
         var dict = new PdfDictionary();
         dict.Set("Filter", new PdfName("Standard"));
@@ -179,13 +179,19 @@ internal static class StandardSecurityWriter
         byte[] intermediate = StandardSecurityHandler.Hash(password, keySalt, udata, 6);
         try
         {
-            using Aes aes = Aes.Create();
-            return AesCbc.EncryptNoPadding(aes, intermediate, new byte[16], fileKey);
+            return AesCbc.EncryptNoPadding(intermediate, new byte[16], fileKey);
         }
         finally
         {
             CryptographicOperations.ZeroMemory(intermediate);
         }
+    }
+
+    private static byte[] RandomBytes(int length)
+    {
+        byte[] b = new byte[length];
+        PdfCryptoProvider.Current.FillRandom(b);
+        return b;
     }
 
     private static PdfDictionary CryptFilters(string method, int length)

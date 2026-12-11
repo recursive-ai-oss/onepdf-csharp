@@ -28,6 +28,8 @@
     <InternalsVisibleTo Include="$(LibName).Tests" />
     <InternalsVisibleTo Include="$(LibName).Benchmarks" />
     <InternalsVisibleTo Include="$(LibName).AotSmoke" />
+    <InternalsVisibleTo Include="$(LibName).Layout" />
+    <InternalsVisibleTo Include="$(LibName).Layout.Core" />
     <InternalsVisibleTo Include="$(LibName).Fuzz" />
   </ItemGroup>
 

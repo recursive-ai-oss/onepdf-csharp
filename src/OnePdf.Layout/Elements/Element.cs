@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using OnePdf.Layout.Pagination;
 
 namespace OnePdf.Layout;
@@ -238,7 +237,7 @@ internal sealed class LayoutContext : IDisposable
             return known;
         }
 
-        var key = (png, Convert.ToHexString(SHA256.HashData(data.Span)));
+        var key = (png, Convert.ToHexString(ManagedSha256.Hash(data.Span)));
         if (!_imagesByContent.TryGetValue(key, out List<(ReadOnlyMemory<byte> Data, PdfCreatedImage Image)>? bucket))
         {
             bucket = [];

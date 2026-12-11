@@ -285,75 +285,49 @@ internal sealed class SecurityDecryptor : IDisposable
     }
 }
 
-/// <summary>AES-CBC and ECB without padding, over the BCL. Raises <see cref="PlatformNotSupportedException"/> where the runtime has no AES (browser WASM).</summary>
+/// <summary>AES-CBC and ECB without padding, through <see cref="PdfCryptoProvider.Current"/> (the runtime's AES by default, which the browser runtime lacks).</summary>
 internal static class AesCbc
 {
-    /// <summary>True when this runtime can run AES at all.</summary>
-    public static bool IsAvailable => !OperatingSystem.IsBrowser();
+    /// <summary>True when AES can run: a replacement provider is set, or the runtime has it.</summary>
+    public static bool IsAvailable => PdfCryptoProvider.Current is not BclCryptoProvider || BclCryptoProvider.AesAvailable;
 
-    public static byte[] DecryptNoPadding(ReadOnlySpan<byte> key, ReadOnlySpan<byte> iv, ReadOnlySpan<byte> cipher)
-    {
-        RequireAvailable();
-        using Aes aes = Aes.Create();
-        SetKey(aes, key);
-        return aes.DecryptCbc(cipher, iv, PaddingMode.None);
-    }
+    public static byte[] DecryptNoPadding(ReadOnlySpan<byte> key, ReadOnlySpan<byte> iv, ReadOnlySpan<byte> cipher) =>
+        PdfCryptoProvider.Current.AesCbcDecrypt(key, iv, cipher);
 
-    public static byte[] EncryptNoPadding(Aes aes, ReadOnlySpan<byte> key, ReadOnlySpan<byte> iv, ReadOnlySpan<byte> plain)
-    {
-        SetKey(aes, key);
-        return aes.EncryptCbc(plain, iv, PaddingMode.None);
-    }
+    public static byte[] EncryptNoPadding(ReadOnlySpan<byte> key, ReadOnlySpan<byte> iv, ReadOnlySpan<byte> plain) =>
+        PdfCryptoProvider.Current.AesCbcEncrypt(key, iv, plain);
 
     /// <summary>A random IV, then the PKCS#5-padded CBC encryption of <paramref name="plain"/>.</summary>
     public static byte[] EncryptWithIv(ReadOnlySpan<byte> key, ReadOnlySpan<byte> plain)
     {
-        RequireAvailable();
-        using Aes aes = Aes.Create();
-        SetKey(aes, key);
-        byte[] iv = RandomNumberGenerator.GetBytes(16);
-        byte[] cipher = aes.EncryptCbc(plain, iv, PaddingMode.PKCS7);
+        PdfCryptoProvider provider = PdfCryptoProvider.Current;
+        byte[] iv = new byte[16];
+        provider.FillRandom(iv);
+        // PKCS#5 padding (RFC 8018 6.1.1) is added here so a provider only has to offer the unpadded mode.
+        int pad = 16 - (plain.Length % 16);
+        byte[] padded = new byte[plain.Length + pad];
+        plain.CopyTo(padded);
+        padded.AsSpan(plain.Length).Fill((byte)pad);
+        byte[] cipher = provider.AesCbcEncrypt(key, iv, padded);
         byte[] result = new byte[16 + cipher.Length];
         iv.CopyTo(result, 0);
         cipher.CopyTo(result, 16);
         return result;
     }
 
-    public static byte[] EncryptEcbNoPadding(ReadOnlySpan<byte> key, ReadOnlySpan<byte> plain)
-    {
-        RequireAvailable();
-        using Aes aes = Aes.Create();
-        SetKey(aes, key);
-        return aes.EncryptEcb(plain, PaddingMode.None);
-    }
+    public static byte[] EncryptEcbNoPadding(ReadOnlySpan<byte> key, ReadOnlySpan<byte> plain) =>
+        PdfCryptoProvider.Current.AesEcbEncrypt(key, plain);
 
-    public static byte[] DecryptEcbNoPadding(ReadOnlySpan<byte> key, ReadOnlySpan<byte> cipher)
-    {
-        RequireAvailable();
-        using Aes aes = Aes.Create();
-        SetKey(aes, key);
-        return aes.DecryptEcb(cipher, PaddingMode.None);
-    }
-
-    // The key copy handed to the BCL is cleared once the BCL has taken its own.
-    private static void SetKey(Aes aes, ReadOnlySpan<byte> key)
-    {
-        byte[] copy = key.ToArray();
-        try
-        {
-            aes.Key = copy;
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(copy);
-        }
-    }
+    public static byte[] DecryptEcbNoPadding(ReadOnlySpan<byte> key, ReadOnlySpan<byte> cipher) =>
+        PdfCryptoProvider.Current.AesEcbDecrypt(key, cipher);
 
     public static void RequireAvailable()
     {
         if (!IsAvailable)
         {
-            throw new PlatformNotSupportedException("AES is not available in the browser.");
+            throw OperatingSystem.IsBrowser()
+                ? new PlatformNotSupportedException("AES is not available in the browser.")
+                : new PdfCryptoUnavailableException();
         }
     }
 }

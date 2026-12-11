@@ -1,3 +1,4 @@
+using OnePdf.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using OnePdf.Asn1;
@@ -140,12 +141,13 @@ internal sealed class CmsSigner
         return CmsWriter.SignedData(Hash, Certificate, _credential.Chain, attrs, algorithm, signature, token);
     }
 
-    private byte[] SignatureHash(byte[] signature) => CryptographicOperations.HashData(Hash, signature);
+    private byte[] SignatureHash(byte[] signature) => PdfCryptoProvider.Current.ComputeHash(Hash, signature);
 
     /// <summary>Gets a token for <paramref name="imprint"/> (computed with <paramref name="hash"/>) and checks it.</summary>
     public static byte[] RequestToken(PdfTimestampCallback callback, byte[] imprint, HashAlgorithmName hash)
     {
-        byte[] nonce = RandomNumberGenerator.GetBytes(8);
+        byte[] nonce = new byte[8];
+        PdfCryptoProvider.Current.FillRandom(nonce);
         nonce[0] &= 0x7F;
         nonce[0] |= 0x01;
         byte[] request = Rfc3161.BuildRequest(hash, imprint, nonce);
@@ -166,7 +168,7 @@ internal sealed class CmsSigner
             byte[] signature;
             if (_credential.External is { } external)
             {
-                byte[] digest = CryptographicOperations.HashData(Hash, attributes);
+                byte[] digest = PdfCryptoProvider.Current.ComputeHash(Hash, attributes);
                 byte[] raw = external(new PdfSignRequest(digest, Hash, KeyType, Padding))
                     ?? throw new PdfSigningException(PdfSigningError.SignerFailed, "The external signer returned null.");
                 signature = KeyType == PdfSigningKeyType.Ecdsa ? EcdsaToDer(raw) : raw;

@@ -1,3 +1,4 @@
+using OnePdf.Security;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -258,6 +259,7 @@ public sealed partial class PdfDocument
     private (byte[] Buffer, int Length, PdfSigningResult Result) SignToMemory(PdfSigningCredential credential, PdfSigningOptions? options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(credential);
+        PdfCryptoProvider.RequireCertificates();
         options ??= new PdfSigningOptions();
         bool cades = options.Format == PdfSignatureFormat.PadesBaseline;
         if (!Enum.IsDefined(options.Format) || !Enum.IsDefined(options.RsaPadding))
@@ -484,9 +486,9 @@ public sealed partial class PdfDocument
 
     private static byte[] HashRanges(byte[] buffer, int holeStart, int holeEnd, int length, HashAlgorithmName name)
     {
-        using IncrementalHash h = IncrementalHash.CreateHash(name);
-        h.AppendData(buffer, 0, holeStart);
-        h.AppendData(buffer, holeEnd, length - holeEnd);
+        using PdfIncrementalHash h = PdfCryptoProvider.Current.CreateIncrementalHash(name);
+        h.Append(buffer.AsSpan(0, holeStart));
+        h.Append(buffer.AsSpan(holeEnd, length - holeEnd));
         return h.GetHashAndReset();
     }
 
