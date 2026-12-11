@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-11
+
 ### Added
 
 - `PdfCryptoProvider` (with `PdfIncrementalHash` and `PdfCryptoUnavailableException`): the cryptography OnePdf uses where security depends on it (standard security handler hashes, random keys and salts, AES; signature digests and time-stamp nonces). `PdfCryptoProvider.Current` defaults to the runtime's cryptography; a platform whose runtime has none (Android under NativeAOT, where any `System.Security.Cryptography` call ends the process) sets it once to a provider backed by its own API. Without one, those operations throw a typed error instead of ending the process. `SupportsCertificates` lets such a platform have signing and signature checks refused up front.
@@ -17,7 +19,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Layout: text with no line height set, in a font whose own line is taller than 1.2 em, now gets a line box that covers the ink of its shaped glyphs (outline bounds plus cursive and mark placement) instead of always the 1.2 em box, so Nastaliq lines no longer overlap. Text whose glyphs fit 1.2 em (including all Latin text in the bundled fonts) and every explicit line height are unchanged; Arabic text whose marks or tall letters reach past the box gets taller lines.
 - Extraction groups glyphs into lines by the baseline their run was set on, not the text-rise-shifted position, so scripts that step letters along a slope with `Ts` (Nastaliq) read back as whole words and lines. Text with ordinary superscript rises reads the same.
 - Layout: a run is shaped with the face that has most of its letters and marks put first in the font chain, so spaces, commas and digits inside Urdu or Arabic text come from the script's own font rather than from a Latin family listed before it (which cut words apart and spaced them with the wrong space). Runs the first face covers are unchanged.
-- Layout now uses `RecursiveAI.OneFont` 1.8.0 (was 1.1.0): cursive attachment and mark placement of Nastaliq are corrected there (a word no longer breaks into pieces and the comma stays with its word).
+- Layout now uses `RecursiveAI.OneFont` 1.9.0 (was 1.1.0): cursive attachment and mark placement of Nastaliq are corrected there (words sit on their baseline and no longer break into pieces), the font's distance adjustments (`dist`) apply to Arabic-script text so spaces, word ends and the comma keep their widths, and combining marks are zero-width in fonts whose GDEF table does not class them.
 - Saving no longer touches the runtime's cryptography: the trailer `/ID`, font subset tags, image de-duplication keys, PDF/A conversion and redaction bookkeeping use a managed SHA-256 (FIPS 180-4) and a non-cryptographic unique-bytes source, so a document with fonts and images saves on platforms with no cryptography library. Content-derived values are byte-identical to before.
 - The MD5 of the revision 2 to 4 security handlers is now managed (RFC 1321), so reading RC4 documents needs no cryptography library either.
 
@@ -571,6 +573,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.27.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.27.0
 [1.26.3]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.3
 [1.26.2]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.2
 [1.26.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.1
