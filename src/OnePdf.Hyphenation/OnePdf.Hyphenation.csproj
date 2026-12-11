@@ -4,7 +4,7 @@
     <AssemblyName>$(LibName).Hyphenation</AssemblyName>
     <RootNamespace>$(LibName).Hyphenation</RootNamespace>
     <PackageId>$(PackagePrefix)$(LibName).Hyphenation</PackageId>
-    <Description>Hyphenation for OnePDF layout: Liang's pattern algorithm with exceptions, and bundled patterns for 26 language variants (English, German, French, Spanish, Italian, Dutch, Portuguese, Polish, Danish, Norwegian and more), loaded lazily. Plugs into the layout package's IHyphenator hook.</Description>
+    <Description>Hyphenation for OnePDF layout: Liang's algorithm with bundled patterns for 26 language variants, loaded lazily.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -40,7 +40,7 @@
 
   <ItemGroup>
     <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="PACKAGE.md" Pack="true" PackagePath="/README.md" />
   </ItemGroup>
 
 </Project>
