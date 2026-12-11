@@ -39,7 +39,7 @@
     <None Include="Fonts/*.OFL.txt" Pack="true" PackagePath="licenses/" />
     <None Include="Fonts/README.md" Pack="true" PackagePath="licenses/" />
     <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="PACKAGE.md" Pack="true" PackagePath="/README.md" />
   </ItemGroup>
 
 </Project>

@@ -4,7 +4,7 @@
     <AssemblyName>$(LibName).Layout</AssemblyName>
     <RootNamespace>$(LibName).Layout</RootNamespace>
     <PackageId>$(PackagePrefix)$(LibName).Layout</PackageId>
-    <Description>Fluent page layout for OnePDF: write documents in code with containers, tables, lists, shaped and bidirectional text, images, headers, footers and page numbers, and get a tagged PDF. Built on RecursiveAI.OneFont and RecursiveAI.OnePdf. No dependencies beyond .NET and the OneFont and OnePDF packages.</Description>
+    <Description>Create PDF documents in code with a fluent layout API: tables, lists, shaped and bidirectional text, images, headers, footers and page numbers, written as tagged PDF, with Liberation fonts included.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>pdf;layout;document-generation;tagged-pdf;nativeaot;trimmable</PackageTags>
     <IncludeSymbols>true</IncludeSymbols>
@@ -38,7 +38,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="PACKAGE.md" Pack="true" PackagePath="/README.md" />
     <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 
