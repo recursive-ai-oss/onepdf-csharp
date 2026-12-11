@@ -472,6 +472,7 @@ public sealed partial class ShapedParagraph
             return;
         }
 
+        chain = chain.ForRun(run);
         bool sup = groupStyle.Position != ScriptPosition.Normal;
         ShapingOptions options = OptionsFor(groupStyle.Language, groupStyle.Position, groupStyle.Features);
         ShapedRun clusters = _runs ??= new ShapedRun();
@@ -611,6 +612,19 @@ public sealed partial class ShapedParagraph
             TrimSpace = trim,
             Stretch = space,
         });
+    }
+
+    internal static int CodePointAt(ReadOnlySpan<char> text, int index, out int used)
+    {
+        char c = text[index];
+        if (char.IsHighSurrogate(c) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
+        {
+            used = 2;
+            return char.ConvertToUtf32(c, text[index + 1]);
+        }
+
+        used = 1;
+        return char.IsSurrogate(c) ? 0xFFFD : c;
     }
 
     internal static int CodePointAt(string text, int index, out int used)

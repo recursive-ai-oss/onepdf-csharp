@@ -353,4 +353,26 @@ public class NastaliqTests
         Assert.Contains(layout.Diagnostics, d => d.Message.Contains("U+0101", StringComparison.Ordinal) && d.Message.Contains("Jameel", StringComparison.Ordinal));
         Assert.DoesNotContain(layout.Diagnostics, d => d.Message.Contains("U+067E", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void NeutralCharactersFollowTheScriptOfTheRunNotTheFirstFace()
+    {
+        // The first family (Liberation Sans) has a space, a comma and digits but no Urdu: they must still come from the Nastaliq face inside Urdu text.
+        var registry = TextFontRegistry.CreateDefault();
+        registry.Add(NotoNastaliq(), "Nastaliq");
+        var style = new TextStyle { Families = ["Sans", "Nastaliq"], Size = 18, LineHeight = 1.2, AutoLineHeight = true };
+        ShapedParagraph shaped = new TextParagraph(Sentence, style) { Direction = ParagraphDirection.RightToLeft }.Shape(registry);
+        for (int i = 0; i < shaped.ItemCount; i++)
+        {
+            Item it = shaped.ItemAt(i);
+            Assert.Equal("Nastaliq", shaped.FmtAt(it.Fmt).Entry.Family);
+        }
+
+        // Latin text with the same chain still comes from the first face.
+        ShapedParagraph latin = new TextParagraph("plain text, 12", style).Shape(registry);
+        for (int i = 0; i < latin.ItemCount; i++)
+        {
+            Assert.Equal("Liberation Sans", latin.FmtAt(latin.ItemAt(i).Fmt).Entry.Family);
+        }
+    }
 }

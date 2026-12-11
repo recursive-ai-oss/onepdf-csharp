@@ -152,6 +152,113 @@ internal sealed class ResolvedChain(FontEntry[] entries, FontFallbackChain? chai
     public FontFallbackChain? Chain { get; } = chain;
 
     public bool IsStandard => Chain is null;
+
+    private ResolvedChain?[]? _led;
+
+    /// <summary>
+    /// The chain to shape <paramref name="run"/> with. The shaper picks a face for each character from the first face of the chain that has it, so with
+    /// a Latin face ahead of an Urdu one the spaces, commas and digits of an Urdu sentence would come from the Latin face: the words would be cut apart
+    /// and spaced with a space the Urdu font never tuned. A run whose letters and marks are not all in the first face is shaped with the face that has
+    /// most of them put first, so its neutral characters follow the script around them. A run the first face covers keeps this chain.
+    /// </summary>
+    public ResolvedChain ForRun(ReadOnlySpan<char> run)
+    {
+        if (Chain is null || Entries.Length < 2 || Entries.Length > 16)
+        {
+            return this;
+        }
+
+        FontFace first = Entries[0].Face;
+        Span<int> score = stackalloc int[Entries.Length];
+        bool covered = true;
+        for (int i = 0; i < run.Length;)
+        {
+            int cp = ShapedParagraph.CodePointAt(run, i, out int used);
+            i += used;
+            if (!IsLetterOrMark(cp))
+            {
+                continue;
+            }
+
+            if (covered && first.GetGlyphIndex(cp) != 0)
+            {
+                continue;
+            }
+
+            if (covered)
+            {
+                // The first face lacks a letter: count again from the start, for every face.
+                covered = false;
+                i = 0;
+                continue;
+            }
+
+            for (int f = 0; f < score.Length; f++)
+            {
+                if (Entries[f].Face.GetGlyphIndex(cp) != 0)
+                {
+                    score[f]++;
+                }
+            }
+        }
+
+        if (covered)
+        {
+            return this;
+        }
+
+        int lead = 0;
+        for (int f = 1; f < score.Length; f++)
+        {
+            if (score[f] > score[lead])
+            {
+                lead = f;
+            }
+        }
+
+        if (lead == 0)
+        {
+            return this;
+        }
+
+        ResolvedChain?[]? led = Volatile.Read(ref _led);
+        if (led is null)
+        {
+            Interlocked.CompareExchange(ref _led, new ResolvedChain?[Entries.Length], null);
+            led = _led!;
+        }
+
+        if (Volatile.Read(ref led[lead]) is { } made)
+        {
+            return made;
+        }
+
+        var entries = new FontEntry[Entries.Length];
+        var faces = new FontFace[Entries.Length];
+        entries[0] = Entries[lead];
+        int k = 1;
+        for (int f = 0; f < Entries.Length; f++)
+        {
+            if (f != lead)
+            {
+                entries[k++] = Entries[f];
+            }
+        }
+
+        for (int f = 0; f < entries.Length; f++)
+        {
+            faces[f] = entries[f].Face;
+        }
+
+        var reordered = new ResolvedChain(entries, new FontFallbackChain(faces));
+        return Interlocked.CompareExchange(ref led[lead], reordered, null) ?? reordered;
+    }
+
+    private static bool IsLetterOrMark(int cp)
+    {
+        UnicodeCategory c = cp < 0x10000 ? CharUnicodeInfo.GetUnicodeCategory((char)cp) : CharUnicodeInfo.GetUnicodeCategory(cp);
+        return c <= UnicodeCategory.OtherLetter || c is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+    }
 }
 
 /// <summary>
