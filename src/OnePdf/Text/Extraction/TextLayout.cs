@@ -468,7 +468,8 @@ internal static class TextLayout
             Top = y0,
             Bot = y1,
             Base = nx * g.Matrix.E + ny * g.Matrix.F,
-            LineKey = kx * g.Matrix.E + ky * g.Matrix.F,
+            // Grouped by the baseline the run was set on: a rise (Ts) that steps letters up and down a word must not cut the word out of its line.
+            LineKey = (kx * g.Matrix.E) + (ky * g.Matrix.F) - (g.RiseEm * ((kx * g.Matrix.C) + (ky * g.Matrix.D))),
             Size = Math.Max(g.Size, 1e-6),
             Space = space,
             Cjk = IsCjk(first),

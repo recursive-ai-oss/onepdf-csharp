@@ -84,6 +84,12 @@ public readonly struct PdfTextGlyph
     /// </summary>
     internal int SourceIndex { get; init; }
 
+    /// <summary>
+    /// The text rise (<c>Ts</c>) the glyph was shown with, as a multiple of the font size. Layout engines use it to place the letters of cursive scripts
+    /// (Nastaliq steps down a word letter by letter), so grouping glyphs into lines goes by the baseline without it.
+    /// </summary>
+    internal double RiseEm { get; init; }
+
     /// <summary>Creates a glyph with default metrics (ascent 0.9, descent -0.2, visible, no marked content).</summary>
     public PdfTextGlyph()
     {

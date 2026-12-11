@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Linq;
 using OneFont;
 
 namespace OnePdf.Layout;
@@ -24,6 +25,23 @@ internal sealed class Fmt(FontEntry entry, TextStyle style, double size, double 
     public double Rise { get; } = rise;
 
     public bool IsStandard => Entry.StandardName is not null;
+
+    /// <summary>
+    /// True when the text asks for synthetic bold and the face found is not bold: it is drawn filled and stroked (<see cref="TextStyle.SyntheticBold"/>).
+    /// </summary>
+    public bool FakeBold { get; } = style.SyntheticBold && style.Weight >= 600 && entry.StandardName is null && entry.Weight < 600;
+
+    /// <summary>
+    /// True when the line height was left automatic and the font's own line height (ascent, descent and line gap) is taller than the 1.2 em default:
+    /// the ink of the shaped glyphs is then measured and widens the line box where it reaches past it.
+    /// </summary>
+    public bool FontSetsLineHeight { get; } = style.AutoLineHeight && style.LineHeight is { } lh && !synthesized
+        && (entry.Face.Metrics.Ascender + Math.Abs(entry.Face.Metrics.Descender) + Math.Max(0, entry.Face.Metrics.LineGap)) > lh * entry.Face.UnitsPerEm;
+
+    /// <summary>How far the ink of the shaped glyphs reaches above and below the baseline, in points (both positive outwards); only measured when <see cref="FontSetsLineHeight"/>.</summary>
+    public double InkAscent { get; set; }
+
+    public double InkDescent { get; set; }
 
     public double Ascent { get; set; }
 
@@ -454,6 +472,7 @@ public sealed partial class ShapedParagraph
             return;
         }
 
+        chain = chain.ForRun(run);
         bool sup = groupStyle.Position != ScriptPosition.Normal;
         ShapingOptions options = OptionsFor(groupStyle.Language, groupStyle.Position, groupStyle.Features);
         ShapedRun clusters = _runs ??= new ShapedRun();
@@ -481,11 +500,22 @@ public sealed partial class ShapedParagraph
                 double a = g.XAdvance * scale;
                 _glyphs.Add(new GlyphRec { Gid = g.GlyphId, Advance = a, Dx = g.XOffset * scale, Dy = (g.YOffset * scale) + fmt.Rise });
                 adv += a;
+                if (fmt.FontSetsLineHeight)
+                {
+                    // Cursive and mark placement moves glyphs far off the baseline (Nastaliq stacks a word's letters on a slope), so the line box
+                    // has to cover where the shaped glyphs really are, not where the font's metrics say text sits.
+                    GlyphBounds gb = fmt.Face.GetGlyphBounds(g.GlyphId);
+                    if (!gb.IsEmpty)
+                    {
+                        fmt.InkAscent = Math.Max(fmt.InkAscent, (gb.MaxY + g.YOffset) * scale);
+                        fmt.InkDescent = Math.Max(fmt.InkDescent, -(gb.MinY + g.YOffset) * scale);
+                    }
+                }
             }
 
             if (c.HasMissingGlyph)
             {
-                Warn("A character has no glyph in any font of the chain (U+" + CodePointAt(_norm.Text, start, out _).ToString("X4", CultureInfo.InvariantCulture) + ").");
+                WarnMissing(chain, start, c.Length);
             }
 
             AddItem(start, c.Length, fmtIndex, glyphStart, c.GlyphCount, adv, level);
@@ -584,6 +614,19 @@ public sealed partial class ShapedParagraph
         });
     }
 
+    internal static int CodePointAt(ReadOnlySpan<char> text, int index, out int used)
+    {
+        char c = text[index];
+        if (char.IsHighSurrogate(c) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
+        {
+            used = 2;
+            return char.ConvertToUtf32(c, text[index + 1]);
+        }
+
+        used = 1;
+        return char.IsSurrogate(c) ? 0xFFFD : c;
+    }
+
     internal static int CodePointAt(string text, int index, out int used)
     {
         char c = text[index];
@@ -625,6 +668,38 @@ public sealed partial class ShapedParagraph
         return true;
     }
 
+    // Names the code points of a cluster that none of the chain's faces can draw (the shaper reports the cluster, not the character), with the faces
+    // that were tried: the missing-glyph box, or nothing at all, is what ends up on the page.
+    private void WarnMissing(ResolvedChain chain, int start, int length)
+    {
+        string names = string.Join(", ", chain.Entries.Select(e => e.Family).Distinct(StringComparer.Ordinal));
+        string text = _norm.Text;
+        bool any = false;
+        for (int k = 0; k < length;)
+        {
+            int cp = CodePointAt(text, start + k, out int used);
+            k += used;
+            if (chain.Entries.Any(e => e.Face.GetGlyphIndex(cp) != 0) || IsInvisibleControl(cp))
+            {
+                continue;
+            }
+
+            any = true;
+            Warn(MissingMessage(cp, names));
+        }
+
+        if (!any)
+        {
+            Warn(MissingMessage(CodePointAt(text, start, out _), names));
+        }
+    }
+
+    private static string MissingMessage(int cp, string fonts) =>
+        "No font has a glyph for U+" + cp.ToString("X4", CultureInfo.InvariantCulture) + " (tried: " + fonts + "); it is drawn as the missing-glyph shape of the first font, which may be nothing.";
+
+    // Characters that shaping consumes or that have no shape of their own: joiners, bidi controls, variation selectors.
+    private static bool IsInvisibleControl(int cp) => cp is 0x200B or 0x200C or 0x200D or 0x200E or 0x200F or 0x2060 or 0xFEFF or (>= 0x202A and <= 0x202E) or (>= 0x2066 and <= 0x2069) or (>= 0xFE00 and <= 0xFE0F) or 0x061C;
+
     private void Warn(string message)
     {
         _warnings ??= [];
@@ -661,6 +736,15 @@ public sealed partial class ShapedParagraph
             double half = (total - (ba + bd)) / 2;
             double asc = ba + half;
             double desc = bd + half;
+            if (f.FontSetsLineHeight)
+            {
+                // The default 1.2 em box is too small for what this font's glyphs can reach (its own line is taller than that, as in Nastaliq, whose
+                // letters step down a word). Widen it only as far as the shaped glyphs' ink really goes above and below the baseline, so text that
+                // fits keeps the plain box and lines of one paragraph all have the same height.
+                asc = Math.Max(asc, f.InkAscent);
+                desc = Math.Max(desc, f.InkDescent);
+            }
+
             if (f.Style.LineHeight is null)
             {
                 asc += Math.Max(f.Rise, 0);

@@ -28,6 +28,7 @@ internal sealed class ParagraphTextEngine : ITextEngine
         {
             e.Width = w;
             e.Block = new Block(e.Shared ? null : e, e.Shaped!.Layout(w), _renderer, e.Shaped.MaxContentWidth, e.Shaped.MinContentWidth);
+            ctx.NoteText(e.Shaped.Warnings);
         }
 
         return e.Block;
@@ -127,6 +128,7 @@ internal sealed class ParagraphTextEngine : ITextEngine
             Weight = text.Weight,
             Italic = text.Italic,
             LineHeight = text.LineSpacing,
+            AutoLineHeight = text.LineSpacingIsDefault,
             Language = text.Language,
             Underline = text.PageUnderline,
             Strike = text.PageStrike,
@@ -483,6 +485,7 @@ internal readonly struct TextKey(Text t) : IEquatable<TextKey>
     private readonly int _weight = t.Weight;
     private readonly bool _italic = t.Italic;
     private readonly double _lineSpacing = t.LineSpacing;
+    private readonly bool _lineSpacingAuto = t.LineSpacingIsDefault;
     private readonly string? _language = t.Language;
     private readonly HorizontalAlignment _alignment = t.Alignment;
     private readonly bool _justify = t.Justify;
@@ -506,14 +509,14 @@ internal readonly struct TextKey(Text t) : IEquatable<TextKey>
         bool family = t.PageFamilies is null && (t.FontName is null ? s.Families.Count == 0 : s.Families.Count == 1 && string.Equals(s.Families[0], t.FontName, StringComparison.Ordinal));
         return family && s.Link is null && s.Position == ScriptPosition.Normal && s.Width == 5
             && s.Size.Equals(t.Size) && s.Color.Equals(t.Color) && s.Palette == t.Palette && s.Weight == t.Weight && s.Italic == t.Italic
-            && s.LineHeight == t.LineSpacing && string.Equals(s.Language, t.Language, StringComparison.Ordinal)
+            && s.LineHeight == t.LineSpacing && s.AutoLineHeight == t.LineSpacingIsDefault && !s.SyntheticBold && string.Equals(s.Language, t.Language, StringComparison.Ordinal)
             && s.Underline == t.PageUnderline && s.Strike == t.PageStrike && s.LetterSpacing.Equals(t.PageLetterSpacing)
             && FeaturesEqual(s.Features, t.PageFeatures);
     }
 
     public bool Equals(TextKey o) =>
         string.Equals(_font, o._font, StringComparison.Ordinal) && SameFamilies(_pageFamilies, o._pageFamilies) && _size.Equals(o._size) && _color.Equals(o._color) && _palette.Equals(o._palette)
-        && _weight == o._weight && _italic == o._italic && _lineSpacing.Equals(o._lineSpacing) && string.Equals(_language, o._language, StringComparison.Ordinal)
+        && _weight == o._weight && _italic == o._italic && _lineSpacing.Equals(o._lineSpacing) && _lineSpacingAuto == o._lineSpacingAuto && string.Equals(_language, o._language, StringComparison.Ordinal)
         && _alignment == o._alignment && _justify == o._justify && _indent.Equals(o._indent)
         && _underline == o._underline && _strike == o._strike && _letterSpacing.Equals(o._letterSpacing) && FeaturesEqual(_features, o._features)
         && _hasSpan == o._hasSpan && StyleEquals(_spanStyle, o._spanStyle);
@@ -581,7 +584,7 @@ internal readonly struct TextKey(Text t) : IEquatable<TextKey>
 
         return a.Size.Equals(b.Size) && a.Color.Equals(b.Color) && a.Weight == b.Weight && a.Italic == b.Italic && a.Width == b.Width
             && a.LetterSpacing.Equals(b.LetterSpacing) && a.Underline == b.Underline && a.Strike == b.Strike && a.Position == b.Position
-            && a.LineHeight.Equals(b.LineHeight) && string.Equals(a.Language, b.Language, StringComparison.Ordinal) && a.Palette == b.Palette
+            && a.LineHeight.Equals(b.LineHeight) && a.AutoLineHeight == b.AutoLineHeight && a.SyntheticBold == b.SyntheticBold && string.Equals(a.Language, b.Language, StringComparison.Ordinal) && a.Palette == b.Palette
             && FeaturesEqual(a.Features, b.Features);
     }
 

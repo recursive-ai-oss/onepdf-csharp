@@ -208,6 +208,24 @@ internal sealed class LayoutContext : IDisposable
 
     public void Note(string message) => Diagnostics.Add(new LayoutDiagnostic(PathText, message));
 
+    private readonly HashSet<string> _textNotes = new(StringComparer.Ordinal);
+    private const int MaxTextNotes = 64;
+
+    /// <summary>
+    /// Records what the paragraph engine could not do exactly (a character no font has, a word wider than its line) as a diagnostic, once per distinct
+    /// message per document and at most <see cref="MaxTextNotes"/> of them, so a page of unsupported characters does not bury the other notes.
+    /// </summary>
+    public void NoteText(IReadOnlyList<string> messages)
+    {
+        for (int i = 0; i < messages.Count; i++)
+        {
+            if (_textNotes.Count < MaxTextNotes && _textNotes.Add(messages[i]))
+            {
+                Note(messages[i]);
+            }
+        }
+    }
+
     /// <summary>A builder used only to measure text; nothing drawn into it is kept.</summary>
     public PdfContentBuilder Measurer => _measurer ??= Target.BeginMeasurer();
 

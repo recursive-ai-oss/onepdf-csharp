@@ -132,8 +132,19 @@ public sealed record TextStyle
     /// <summary>Text and decoration colour. Default black.</summary>
     public LayoutColor Color { get; init; }
 
-    /// <summary>Requested weight, 1 to 1000 (400 regular, 700 bold). The nearest registered face is used; weights are never synthesized.</summary>
+    /// <summary>Requested weight, 1 to 1000 (400 regular, 700 bold). The nearest registered face is used. A weight is not made up from a lighter face unless <see cref="SyntheticBold"/> is on.</summary>
     public int Weight { get; init; } = 400;
+
+    /// <summary>
+    /// Opt-in. When true and the requested <see cref="Weight"/> is 600 or more but the face that was found is lighter (a family registered with its regular face
+    /// only), the text is emboldened by also stroking the glyph outlines in the text colour: text rendering mode 2 with a line width of
+    /// <see cref="SyntheticBoldWidth"/> of the font size (ISO 32000-2 9.3.6, 9.3.7). Advances, line breaks and extracted text do not change; only the faked runs are
+    /// drawn differently. Text whose face is already bold, or that does not ask for bold, is drawn as before. Default false.
+    /// </summary>
+    public bool SyntheticBold { get; init; }
+
+    /// <summary>The stroke width of <see cref="SyntheticBold"/> as a fraction of the font size: 0.04, which thickens stems by about 4% of an em, close to the step from a regular to a bold weight of a text face.</summary>
+    public const double SyntheticBoldWidth = 0.04;
 
     /// <summary>Whether italic (or oblique) faces are wanted.</summary>
     public bool Italic { get; init; }
@@ -181,6 +192,9 @@ public sealed record TextStyle
     /// ignored. Empty by default. See <see cref="TextFeature"/>.
     /// </summary>
     public IReadOnlyList<TextFeature> Features { get; init; } = [];
+
+    /// <summary>True when the line height was not set by the author (the default 1.2 is in use), so a font taller than that sets its own line height. See <see cref="ShapedParagraph"/>.</summary>
+    internal bool AutoLineHeight { get; init; }
 
     /// <summary>Which settings the fluent API left unset, so a default text style can fill them in; none for a style made any other way.</summary>
     internal TextInherit Inherit { get; init; }

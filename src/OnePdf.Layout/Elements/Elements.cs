@@ -540,6 +540,9 @@ public sealed class Text : Element
     /// <summary>Line distance as a multiple of the font size. Default 1.2.</summary>
     public double LineSpacing { get => _lineSpacing ?? 1.2; set => _lineSpacing = value; }
 
+    /// <summary>True while the line spacing was never set, so the default applies and a taller font can widen it (see <see cref="TextStyle.AutoLineHeight"/>).</summary>
+    internal bool LineSpacingIsDefault => _lineSpacing is null;
+
     private int? _weight;
     private bool? _italic;
     private double? _size;
