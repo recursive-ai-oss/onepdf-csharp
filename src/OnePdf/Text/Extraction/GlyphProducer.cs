@@ -293,6 +293,7 @@ internal sealed class TextGlyphDevice(int pageIndex) : PdfDevice
                 ActualTextSpan = _span,
                 ActualText = _span != 0 && _spanFirst ? _spanText : null,
                 SourceIndex = _count - 1,
+                RiseEm = fs != 0 ? run.Rise / fs : 0,
             };
             if (sources is not null)
             {

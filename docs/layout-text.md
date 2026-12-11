@@ -21,7 +21,7 @@ renderer.Draw(builder, first, x: 50, top: 780);
 
 ## Fonts
 
-- A registry holds faces by family, weight, width class and italic. A style asks for families in order; the face of a family is the one with the right italic flag, then the nearest width class, then the nearest weight (an equally near heavier face wins for a requested weight of 500 or more). Weights are never synthesized.
+- A registry holds faces by family, weight, width class and italic. A style asks for families in order; the face of a family is the one with the right italic flag, then the nearest width class, then the nearest weight (an equally near heavier face wins for a requested weight of 500 or more). A weight is never made up unless the text opts in with `SyntheticBold` (see Synthetic bold below).
 - `CreateDefault` registers the twelve Liberation faces from `RecursiveAI.OnePdf.Fonts` and the aliases `Sans`, `Serif`, `Mono`, `Monospace`. The default family is `Sans`. Text in them is shaped and embedded as a subset of the glyphs used (a one-page Latin page is about 13 kB).
 - Standard-14 names (`Helvetica`, `Arial`, `Times-Roman`, `Courier-Bold`, ...) select the unshaped path: advances come from the metric-compatible Liberation face, no kerning, no ligatures, no fallback, drawn with the PDF standard font and not embedded. A standard font cannot be combined with others in one chain.
 - Characters a family lacks come from the later families of the style, then from the registry's `FallbackFamilies`. OneFont picks the face per grapheme cluster. A character no face has is drawn as the first face's missing-glyph box and reported in `ShapedParagraph.Warnings`.
@@ -37,6 +37,7 @@ renderer.Draw(builder, first, x: 50, top: 780);
 6. **Fill, greedy first fit.** A line takes the last opportunity at which its content, without trailing spaces, fits; trailing spaces hang. At a hyphenation point the hyphen's width counts. If no opportunity fits, the piece up to the next one stays whole on a line and the line has `Overflows = true`.
 7. **Align.** `Start`/`End` follow the direction of that bidi paragraph; `Left`/`Right` do not. The first-line indent is on the start side and shrinks the width of the first line. `Justify` adds equal extra width to every stretchable space (U+0020, U+00A0, U+3000) so a justified line is exactly the width (±1e-9); a line with no space stays at the start edge unless `JustifyWithLetterSpacing` spreads the extra between characters.
 8. **Line boxes.** Each item contributes the ascent and descent of its font at its size (`hhea`, or the typographic values when `USE_TYPO_METRICS` is set) plus half the line gap on each side. With `LineHeight` set (em of the style's size) the box is that tall, extra space split above and below; the tallest span decides. Raised or lowered script extends a line only when no `LineHeight` is set. An empty line has the height of the font at its position.
+   **Default line height.** Layout text that sets no line height uses 1.2 em. For a font whose own line (ascent + descent + line gap) is taller than that, the paragraph's shaped glyphs are measured too (outline bounds plus the placement offsets of cursive and mark positioning, which can move glyphs far from the baseline), and the line box grows to cover their ink above and below the baseline: Noto Nastaliq Urdu stacks a word's letters on a slope, and its lines would overlap in a 1.2 em box. All lines of the paragraph take the same height. Text whose glyphs fit the 1.2 em box, every font at or under 1.2 em, and every line height set by the author (`LineHeight`, a default text style) are laid out exactly as before.
 
 ## Knuth–Plass line breaking
 
@@ -142,3 +143,11 @@ page.Content().Text(t =>
 - **Output.** The engine draws the hyphen from the line's font and maps it to U+00AD, so the text layer reads `hyphen\u00ADation`; extraction with `JoinHyphenatedWords` returns the whole word. Tagged and PDF/A output stay compliant (checked with veraPDF).
 - **Data.** Each language is a compressed embedded resource read the first time it is used. Sources, licences and per-file notices are in the package's `THIRD-PARTY-NOTICES.md`; the data is regenerated with `tools/hyphenation/generate.py`. Not bundled, for licence reasons: Swedish, Finnish, Icelandic, Catalan, Croatian, Russian, Turkish, Esperanto, Czech, Hungarian, Latvian and Romanian.
 - A word is the run of letters and combining marks the engine finds, so apostrophes and hyphens split words (`l'avion` is `l` and `avion`).
+
+## Synthetic bold
+
+`TextDescriptor.SyntheticBold()`, `TextSpanDescriptor.SyntheticBold()` and `TextStyle.SyntheticBold` are an opt-in for families registered with a regular face only. When the style asks for a weight of 600 or more, the face found is lighter and the opt-in is on, the run is drawn filled and stroked in the text colour (text rendering mode 2, round joins, ISO 32000-2 9.3.6) with a line width of 4% of the font size, which thickens each stem by about that much. Advances, line breaks, extracted text and tagging do not change; only those runs carry `2 Tr`, a stroke colour and a line width. Runs whose family has a bold face, text that does not ask for bold and everything with the opt-in off are drawn exactly as before. Colour-font runs and standard-14 fonts are not faked.
+
+## Diagnostics
+
+What the paragraph engine could not do exactly is recorded in `LayoutDocument.Diagnostics`, one entry per distinct message per document (at most 64): a word wider than its line, and each code point that none of the style's faces (nor the fallback families) has a glyph for, with the families tried. Such a character is drawn with the first font's missing-glyph shape, which in some fonts is nothing at all.

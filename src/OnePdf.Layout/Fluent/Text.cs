@@ -71,6 +71,7 @@ internal sealed class SpanFormat
     public ScriptPosition? Position;
     public string? Language;
     public double? LineHeight;
+    public bool? SyntheticBold;
     public int? ReservedDigits;
     public InlineDescriptor? Inline;
     public TextFeature[]? Features;
@@ -88,7 +89,7 @@ internal sealed class SpanFormat
     }
 
     public bool HasStyle => Features is not null || Families is not null || Size is not null || Color is not null || Palette is not null || Weight is not null || Italic is not null
-        || Underline is not null || Strike is not null || LetterSpacing is not null || Position is not null || Language is not null || LineHeight is not null || Link is not null;
+        || Underline is not null || Strike is not null || LetterSpacing is not null || Position is not null || Language is not null || LineHeight is not null || SyntheticBold is not null || Link is not null;
 }
 
 /// <summary>Style settings shared by text, spans and page numbers.</summary>
@@ -140,7 +141,7 @@ public abstract class TextFormatDescriptor<TSelf>
     /// <summary>Weight 700.</summary>
     public TSelf Bold() => Set(f => f.Weight = 700);
 
-    /// <summary>A weight from 1 to 1000 (400 regular, 700 bold). The nearest registered face is used; weights are never synthesized.</summary>
+    /// <summary>A weight from 1 to 1000 (400 regular, 700 bold). The nearest registered face is used; a weight is not made up from a lighter face unless <c>SyntheticBold</c> is turned on.</summary>
     public TSelf Weight(int weight)
     {
         Format.Weight = weight;
@@ -224,6 +225,13 @@ public sealed class TextDescriptor : TextFormatDescriptor<TextDescriptor>
     /// <summary>Draws a line under the text where the font recommends.</summary>
     public TextDescriptor Underline() => Edit(() => Format.Underline = true);
 
+    /// <summary>
+    /// Emboldens the text by stroking its glyph outlines when a bold weight was asked for (<see cref="TextFormatDescriptor{TSelf}.Bold"/>) but the font family has only
+    /// a regular face. Opt-in; off by default, so weights are otherwise never made up. Advances, line breaks and extracted text do not change. See <see cref="TextStyle.SyntheticBold"/>.
+    /// </summary>
+    /// <param name="on">False turns it off again.</param>
+    public TextDescriptor SyntheticBold(bool on = true) => Edit(() => Format.SyntheticBold = on);
+
     /// <summary>Draws a line through the text where the font recommends.</summary>
     public TextDescriptor Strike() => Edit(() => Format.Strike = true);
 
@@ -235,7 +243,10 @@ public sealed class TextDescriptor : TextFormatDescriptor<TextDescriptor>
         return this;
     }
 
-    /// <summary>Line distance as a multiple of the font size. Default 1.2.</summary>
+    /// <summary>
+    /// Line distance as a multiple of the font size. Default 1.2, except that a font whose own line height (ascent, descent and line gap) is taller than 1.2 em
+    /// sets the line height itself, and a shaped glyph that reaches past that box widens it, so lines never overlap. A value set here is used exactly.
+    /// </summary>
     public TextDescriptor LineHeight(double factor)
     {
         Format.LineHeight = factor;
@@ -442,6 +453,7 @@ public sealed class TextDescriptor : TextFormatDescriptor<TextDescriptor>
             Position = span.Position ?? d.Position,
             Language = span.Language ?? d.Language,
             LineHeight = span.LineHeight ?? d.LineHeight,
+            SyntheticBold = span.SyntheticBold ?? d.SyntheticBold,
             ReservedDigits = span.ReservedDigits ?? d.ReservedDigits,
             Inline = span.Inline,
             Features = MergeFeatures(d.Features, span.Features),
@@ -476,6 +488,8 @@ public sealed class TextDescriptor : TextFormatDescriptor<TextDescriptor>
         Position = merged.Position ?? ScriptPosition.Normal,
         Language = merged.Language,
         LineHeight = merged.LineHeight ?? 1.2,
+        AutoLineHeight = merged.LineHeight is null,
+        SyntheticBold = merged.SyntheticBold ?? false,
         Link = merged.Link,
     };
 
@@ -582,7 +596,7 @@ public sealed class TextDescriptor : TextFormatDescriptor<TextDescriptor>
         }
 
         // The element's own properties carry the text when nothing needs a per-span style; otherwise every span gets a complete style.
-        bool plain = d.Features is null && !(d.Underline ?? false) && !(d.Strike ?? false) && (d.LetterSpacing ?? 0) == 0 && (d.Families?.Length ?? 0) <= 1;
+        bool plain = d.Features is null && !(d.SyntheticBold ?? false) && !(d.Underline ?? false) && !(d.Strike ?? false) && (d.LetterSpacing ?? 0) == 0 && (d.Families?.Length ?? 0) <= 1;
         for (int i = from; plain && i < to; i++)
         {
             plain = !segs[i].Format.HasStyle && segs[i].Kind == 0;
@@ -818,6 +832,13 @@ public sealed class TextSpanDescriptor : TextFormatDescriptor<TextSpanDescriptor
 
     /// <summary>The language of this span, a BCP 47 tag.</summary>
     public TextSpanDescriptor Language(string tag) => Set(f => f.Language = tag ?? throw new ArgumentNullException(nameof(tag)));
+
+    /// <summary>
+    /// Emboldens this span by stroking its glyph outlines when a bold weight was asked for but the font family has no bold face (opt-in; see
+    /// <see cref="TextStyle.SyntheticBold"/>). Advances and extracted text do not change.
+    /// </summary>
+    /// <param name="on">False turns it off again for this span.</param>
+    public TextSpanDescriptor SyntheticBold(bool on = true) => Set(f => f.SyntheticBold = on);
 
     /// <summary>Line distance of lines this span is on, as a multiple of the font size; the tallest span of a line decides.</summary>
     public TextSpanDescriptor LineHeight(double factor) => Set(f => f.LineHeight = factor);

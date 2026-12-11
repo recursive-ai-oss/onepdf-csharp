@@ -408,7 +408,21 @@ public sealed class TextRenderer
                 ColorGlyphs? colour = ColourOf(f, glyphs);
                 if (colour is null)
                 {
-                    b.DrawGlyphRun(x, baseline, glyphs, runText);
+                    if (f.FakeBold)
+                    {
+                        // Fill and stroke in the text colour thickens every stem by the stroke width (ISO 32000-2 9.3.6); the glyph advances are the
+                        // regular face's, so nothing moves. The mode is put back so the next piece is drawn plain.
+                        b.SetStrokeRgb(color.R, color.G, color.B);
+                        b.SetLineWidth(f.Size * TextStyle.SyntheticBoldWidth);
+                        b.SetLineJoin(PdfLineJoin.Round);
+                        b.SetTextRenderMode(PdfTextRenderMode.FillStroke);
+                        b.DrawGlyphRun(x, baseline, glyphs, runText);
+                        b.SetTextRenderMode(PdfTextRenderMode.Fill);
+                    }
+                    else
+                    {
+                        b.DrawGlyphRun(x, baseline, glyphs, runText);
+                    }
                 }
                 else
                 {

@@ -236,6 +236,7 @@ internal static class PageTextStyle
             Strike = f.HasFlag(TextInherit.Strike) && d.Strike is { } strike ? strike : s.Strike,
             LetterSpacing = f.HasFlag(TextInherit.LetterSpacing) && d.LetterSpacing is { } spacing ? spacing : s.LetterSpacing,
             LineHeight = f.HasFlag(TextInherit.LineHeight) && d.LineHeight is { } lh ? lh : s.LineHeight,
+            AutoLineHeight = s.AutoLineHeight && !(f.HasFlag(TextInherit.LineHeight) && d.LineHeight is not null),
             Features = features,
         };
     }
