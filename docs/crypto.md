@@ -20,4 +20,21 @@ Everything else goes through `PdfCryptoProvider.Current`: SHA-1/256/384/512, ran
 PdfCryptoProvider.Current = new MyPlatformCrypto(); // derives from PdfCryptoProvider
 ```
 
-With no provider on such a platform the operation throws `PdfCryptoUnavailableException` (a `NotSupportedException`); opening an AES document reports `SecurityUnsupportedException`. Signing and signature checks use X.509 and RSA/ECDSA types of the runtime; a provider whose `SupportsCertificates` is false makes `Sign` and `VerifySignatures` throw `PdfCryptoUnavailableException` up front.
+With no provider on such a platform the operation throws `PdfCryptoUnavailableException` (a `NotSupportedException`); opening an AES document reports `SecurityUnsupportedException`. Signing with an `X509Certificate2`, and chain building, need the runtime's X.509 (`SupportsCertificates`). Signing from certificate bytes and checking signatures need only RSA and ECDSA, which a provider supplies, as follows.
+
+## Signing and verifying without the runtime's X.509
+
+A provider for a platform with no X.509 (`SupportsCertificates` false) overrides four methods and `SupportsPublicKeySignatures`:
+
+```csharp
+public override bool SupportsCertificates => false;
+public override bool SupportsPublicKeySignatures => true;
+public override bool RsaVerify(ReadOnlySpan<byte> spki, HashAlgorithmName hash, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, PdfRsaPadding padding);
+public override bool EcdsaVerify(ReadOnlySpan<byte> spki, HashAlgorithmName hash, ReadOnlySpan<byte> data, ReadOnlySpan<byte> derSignature);
+public override byte[] RsaSign(ReadOnlySpan<byte> pkcs8, HashAlgorithmName hash, ReadOnlySpan<byte> data, PdfRsaPadding padding);
+public override byte[] EcdsaSign(ReadOnlySpan<byte> pkcs8, HashAlgorithmName hash, ReadOnlySpan<byte> data); // DER Ecdsa-Sig-Value
+```
+
+Keys are DER `SubjectPublicKeyInfo` (RFC 5280) and PKCS #8 (RFC 5958); the implementation hashes `data` itself. PSS uses MGF1 with the same digest and a salt as long as the digest. A curve the platform lacks throws `PdfCryptoUnavailableException`.
+
+Sign with `PdfSigningCredential.FromPkcs8(certificateDer, pkcs8Key, chainDer)` or `FromDer(certificateDer, externalSigner, chainDer)`. OnePdf reads the certificate itself and checks every signature value with the certificate's key before embedding it. `VerifySignatures` and `PdfSignature.Verify` check integrity and the signature, key usage and the time-stamp token; because no chain can be built, `Chain` is `PdfChainStatus.Unknown` (and `IsValid` is false), with the signer certificate's validity period reported in the warnings. A signature made without signed attributes needs a digest-level check that a custom provider does not offer, and is reported `NotChecked`. The result gives the signer certificate as `SignerCertificateDer` and its name as `SignerName`.

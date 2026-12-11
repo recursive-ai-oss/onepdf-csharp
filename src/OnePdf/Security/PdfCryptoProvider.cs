@@ -55,17 +55,99 @@ public abstract class PdfCryptoProvider
     public abstract byte[] AesEcbDecrypt(ReadOnlySpan<byte> key, ReadOnlySpan<byte> data);
 
     /// <summary>
-    /// True when certificates, RSA and ECDSA (signing and checking signatures) work on this platform. Signing and verification
-    /// throw <see cref="PdfCryptoUnavailableException"/> up front when it is false, instead of reaching the runtime's X.509 code.
-    /// Apps on such a platform sign through the external-signer callback with <see cref="ComputeHash"/> digests.
+    /// True when the runtime's X.509 types (<c>X509Certificate2</c>, <c>X509Chain</c>) work on this platform. It gates the paths that take or
+    /// return those types: signing with an <c>X509Certificate2</c>, building and validating a certificate chain, and the
+    /// certificate objects on verification results. On a platform where it is false, signing from certificate bytes
+    /// (<see cref="PdfSigningCredential.FromDer"/>, <see cref="PdfSigningCredential.FromPkcs8"/>) and verification still work through
+    /// the public-key methods below, with the certificate chain reported as <see cref="PdfChainStatus.Unknown"/>.
     /// </summary>
     public virtual bool SupportsCertificates => true;
+
+    /// <summary>
+    /// True when <see cref="RsaVerify"/>, <see cref="EcdsaVerify"/>, <see cref="RsaSign"/> and <see cref="EcdsaSign"/> work. The default is
+    /// <see cref="SupportsCertificates"/>, because the default implementations use the runtime's RSA and ECDSA. A provider backed by a
+    /// platform API overrides these four methods and returns true here.
+    /// </summary>
+    public virtual bool SupportsPublicKeySignatures => SupportsCertificates;
+
+    /// <summary>
+    /// Checks an RSA signature (RFC 8017: RSASSA-PKCS1-v1_5 or RSASSA-PSS with MGF1 of the same digest and a salt as long as the digest).
+    /// The default uses the runtime's <c>RSA</c>.
+    /// </summary>
+    /// <param name="publicKeySpki">The DER <c>SubjectPublicKeyInfo</c> (RFC 5280 4.1.2.7) of an RSA key.</param>
+    /// <param name="hash">SHA-256, SHA-384 or SHA-512 (SHA-1 for old signatures).</param>
+    /// <param name="data">The signed bytes; the digest is computed by the implementation.</param>
+    /// <param name="signature">The signature value.</param>
+    /// <param name="padding">The padding scheme.</param>
+    /// <returns>True when the signature is valid; false when it is not or the key or signature is malformed.</returns>
+    /// <exception cref="PdfCryptoUnavailableException">The platform has no implementation.</exception>
+    public virtual bool RsaVerify(ReadOnlySpan<byte> publicKeySpki, HashAlgorithmName hash, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, PdfRsaPadding padding)
+    {
+        RequireDefaultPublicKey();
+        return BclPublicKey.RsaVerify(publicKeySpki, hash, data, signature, padding);
+    }
+
+    /// <summary>Checks an ECDSA signature (FIPS 186-5, with the curve named in the key). The default uses the runtime's <c>ECDsa</c>.</summary>
+    /// <param name="publicKeySpki">The DER <c>SubjectPublicKeyInfo</c> of an EC key.</param>
+    /// <param name="hash">The digest the signature was made with.</param>
+    /// <param name="data">The signed bytes; the digest is computed by the implementation.</param>
+    /// <param name="signature">The DER <c>Ecdsa-Sig-Value</c> (RFC 3279 2.2.3), the form a CMS carries.</param>
+    /// <returns>True when the signature is valid; false when it is not or the key or signature is malformed.</returns>
+    /// <exception cref="PdfCryptoUnavailableException">The platform has no implementation, or not for this curve.</exception>
+    public virtual bool EcdsaVerify(ReadOnlySpan<byte> publicKeySpki, HashAlgorithmName hash, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature)
+    {
+        RequireDefaultPublicKey();
+        return BclPublicKey.EcdsaVerify(publicKeySpki, hash, data, signature);
+    }
+
+    /// <summary>Signs <paramref name="data"/> with an RSA key. The default uses the runtime's <c>RSA</c>.</summary>
+    /// <param name="privateKeyPkcs8">The DER <c>PrivateKeyInfo</c> (PKCS #8, RFC 5958) of an RSA key.</param>
+    /// <param name="hash">SHA-256, SHA-384 or SHA-512.</param>
+    /// <param name="data">The bytes to sign; the digest is computed by the implementation.</param>
+    /// <param name="padding">The padding scheme.</param>
+    /// <returns>The signature value.</returns>
+    /// <exception cref="PdfCryptoUnavailableException">The platform has no implementation.</exception>
+    /// <exception cref="CryptographicException">The key is malformed or not an RSA key.</exception>
+    public virtual byte[] RsaSign(ReadOnlySpan<byte> privateKeyPkcs8, HashAlgorithmName hash, ReadOnlySpan<byte> data, PdfRsaPadding padding)
+    {
+        RequireDefaultPublicKey();
+        return BclPublicKey.RsaSign(privateKeyPkcs8, hash, data, padding);
+    }
+
+    /// <summary>Signs <paramref name="data"/> with an EC key. The default uses the runtime's <c>ECDsa</c>.</summary>
+    /// <param name="privateKeyPkcs8">The DER <c>PrivateKeyInfo</c> of an EC key.</param>
+    /// <param name="hash">SHA-256, SHA-384 or SHA-512.</param>
+    /// <param name="data">The bytes to sign; the digest is computed by the implementation.</param>
+    /// <returns>The DER <c>Ecdsa-Sig-Value</c>.</returns>
+    /// <exception cref="PdfCryptoUnavailableException">The platform has no implementation, or not for this curve.</exception>
+    /// <exception cref="CryptographicException">The key is malformed or not an EC key.</exception>
+    public virtual byte[] EcdsaSign(ReadOnlySpan<byte> privateKeyPkcs8, HashAlgorithmName hash, ReadOnlySpan<byte> data)
+    {
+        RequireDefaultPublicKey();
+        return BclPublicKey.EcdsaSign(privateKeyPkcs8, hash, data);
+    }
+
+    private void RequireDefaultPublicKey()
+    {
+        if (!SupportsCertificates)
+        {
+            throw new PdfCryptoUnavailableException("This platform's runtime has no RSA or ECDSA support; the provider must override RsaVerify, EcdsaVerify, RsaSign and EcdsaSign.");
+        }
+    }
 
     internal static void RequireCertificates()
     {
         if (!Current.SupportsCertificates)
         {
-            throw new PdfCryptoUnavailableException("This platform's runtime has no X.509 or public-key support, so signatures cannot be made or checked with certificates.");
+            throw new PdfCryptoUnavailableException("This platform's runtime has no X.509 support.");
+        }
+    }
+
+    internal static void RequirePublicKey()
+    {
+        if (!Current.SupportsPublicKeySignatures)
+        {
+            throw new PdfCryptoUnavailableException("This platform has no RSA or ECDSA support; set PdfCryptoProvider.Current to a provider that overrides RsaVerify, EcdsaVerify, RsaSign and EcdsaSign.");
         }
     }
 }

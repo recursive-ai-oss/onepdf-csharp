@@ -25,6 +25,8 @@
     <PackageReference Include="PdfPig" />
     <!-- Test-only: backs the JPEG decoder adapter that exercises the image decoder registry. -->
     <PackageReference Include="RecursiveAI.OneImage" />
+    <!-- Test-only: the runtime's own CMS reader, as an independent check of the signatures built without X.509. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" />
   </ItemGroup>
 
   <ItemGroup>
