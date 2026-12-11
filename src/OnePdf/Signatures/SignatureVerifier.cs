@@ -1,3 +1,4 @@
+using OnePdf.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using OnePdf.Asn1;
@@ -13,6 +14,7 @@ internal static class SignatureVerifier
 {
     public static PdfSignatureVerification Verify(PdfSignature sig, PdfSignatureVerifyOptions options, CancellationToken ct)
     {
+        PdfCryptoProvider.RequireCertificates();
         var v = new PdfSignatureVerification(sig) { RequireKeyUsage = options.RequireSigningKeyUsage };
         var warnings = new List<string>();
         ByteRangeInfo br = sig.Range;
@@ -1075,20 +1077,18 @@ internal static class SignatureVerifier
 
     internal static byte[] HashBytes(HashAlgorithmName name, ReadOnlySpan<byte> data)
     {
-        using IncrementalHash h = IncrementalHash.CreateHash(name);
-        h.AppendData(data);
-        return h.GetHashAndReset();
+        return PdfCryptoProvider.Current.ComputeHash(name, data);
     }
 
     private static byte[] HashRanges(PdfDocument doc, ByteRangeInfo br, HashAlgorithmName name, CancellationToken ct)
     {
-        using IncrementalHash h = IncrementalHash.CreateHash(name);
+        using PdfIncrementalHash h = PdfCryptoProvider.Current.CreateIncrementalHash(name);
         Feed(doc, h, 0, br.HoleStart, ct);
         Feed(doc, h, br.SecondStart, br.SecondLength, ct);
         return h.GetHashAndReset();
     }
 
-    private static void Feed(PdfDocument doc, IncrementalHash h, long start, long length, CancellationToken ct)
+    private static void Feed(PdfDocument doc, PdfIncrementalHash h, long start, long length, CancellationToken ct)
     {
         const int chunk = 1 << 18;
         long pos = start;
@@ -1097,7 +1097,7 @@ internal static class SignatureVerifier
         {
             ct.ThrowIfCancellationRequested();
             int n = (int)Math.Min(chunk, left);
-            h.AppendData(doc.ReadRange(pos, n).Span);
+            h.Append(doc.ReadRange(pos, n).Span);
             pos += n;
             left -= n;
         }

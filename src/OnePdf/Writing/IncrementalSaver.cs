@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using OnePdf.Internal;
 using OnePdf.Security;
 
@@ -93,7 +92,7 @@ internal sealed class IncrementalSaver : SaverBase
 
         // The first /ID string names the document and stays; the second says this revision is a different file.
         (byte[] First, byte[] Second)? id = ReadId(Doc);
-        byte[] first = id?.First ?? (Options.DocumentId is { Length: > 0 } given ? given : SHA256.HashData(updateHash)[..16]);
+        byte[] first = id?.First ?? (Options.DocumentId is { Length: > 0 } given ? given : ManagedSha256.Hash(updateHash)[..16]);
         core.Set("ID", MakeId(first, NewSecondId(id?.Second ?? first, updateHash)));
         core.Set("Prev", new PdfInteger(newest.XrefOffset - bias));
 
@@ -114,7 +113,7 @@ internal sealed class IncrementalSaver : SaverBase
         byte[] input = new byte[previous.Length + updateHash.Length];
         previous.CopyTo(input, 0);
         updateHash.CopyTo(input, previous.Length);
-        return SHA256.HashData(input)[..16];
+        return ManagedSha256.Hash(input)[..16];
     }
 }
 

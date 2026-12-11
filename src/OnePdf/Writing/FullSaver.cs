@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using OnePdf.Internal;
 using OnePdf.Security;
@@ -111,7 +110,7 @@ internal sealed class FullSaver : SaverBase, IReferenceMapper, IDisposable
             case PdfEncryptionAction.Set:
             {
                 PdfEncryptionOptions eo = Options.NewEncryption ?? throw new ArgumentException("PdfEncryptionAction.Set needs PdfSaveOptions.NewEncryption.");
-                id ??= (RandomNumberGenerator.GetBytes(16), RandomNumberGenerator.GetBytes(16));
+                id ??= (UniqueBytes.Get(16), UniqueBytes.Get(16));
                 try
                 {
                     NewEncryption ne = StandardSecurityWriter.Create(eo, id.Value.First);
@@ -200,7 +199,7 @@ internal sealed class FullSaver : SaverBase, IReferenceMapper, IDisposable
 
         if (deriveId)
         {
-            byte[] derived = SHA256.HashData(Sink.FinishHash())[..16];
+            byte[] derived = ManagedSha256.Hash(Sink.FinishHash())[..16];
             id = (derived, derived);
         }
 

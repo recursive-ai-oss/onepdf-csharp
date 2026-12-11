@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using OnePdf.Internal;
 
@@ -152,7 +151,7 @@ internal sealed class StreamingSaver : SaverBase, IDisposable
 
     // Its own method, so the cryptography assembly is loaded only by documents that ask for a random id.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static byte[] RandomId() => RandomNumberGenerator.GetBytes(16);
+    private static byte[] RandomId() => UniqueBytes.Get(16);
 
     public void Finish(PdfReference root, PdfReference? info, byte[]? documentId, bool xrefStream)
     {

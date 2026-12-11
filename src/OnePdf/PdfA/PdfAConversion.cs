@@ -83,7 +83,7 @@ internal static class PdfAConversion
         byte[]? documentId = options.DocumentId;
         if (documentId is not { Length: > 0 } && !(doc.Trailer.GetArray("ID") is { Count: >= 1 } ids && ids[0] is PdfString { Bytes.Length: > 0 }))
         {
-            documentId = System.Security.Cryptography.RandomNumberGenerator.GetBytes(16);
+            documentId = UniqueBytes.Get(16);
         }
 
         save = new PdfSaveOptions

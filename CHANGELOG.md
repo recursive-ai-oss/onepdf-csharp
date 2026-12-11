@@ -4,6 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `PdfCryptoProvider` (with `PdfIncrementalHash` and `PdfCryptoUnavailableException`): the cryptography OnePdf uses where security depends on it (standard security handler hashes, random keys and salts, AES; signature digests and time-stamp nonces). `PdfCryptoProvider.Current` defaults to the runtime's cryptography; a platform whose runtime has none (Android under NativeAOT, where any `System.Security.Cryptography` call ends the process) sets it once to a provider backed by its own API. Without one, those operations throw a typed error instead of ending the process. `SupportsCertificates` lets such a platform have signing and signature checks refused up front.
+
+### Changed
+
+- Saving no longer touches the runtime's cryptography: the trailer `/ID`, font subset tags, image de-duplication keys, PDF/A conversion and redaction bookkeeping use a managed SHA-256 (FIPS 180-4) and a non-cryptographic unique-bytes source, so a document with fonts and images saves on platforms with no cryptography library. Content-derived values are byte-identical to before.
+- The MD5 of the revision 2 to 4 security handlers is now managed (RFC 1321), so reading RC4 documents needs no cryptography library either.
+
 ## [1.26.3] - 2026-12-08
 
 ### Fixed
