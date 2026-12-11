@@ -37,6 +37,12 @@ internal static class Oids
     public const string EcdsaSha512 = "1.2.840.10045.4.3.4";
 
     public const string SubjectKeyIdentifier = "2.5.29.14";
+    public const string KeyUsageExtension = "2.5.29.15";
+    public const string ExtendedKeyUsageExtension = "2.5.29.37";
+
+    public const string CurveP256 = "1.2.840.10045.3.1.7";
+    public const string CurveP384 = "1.3.132.0.34";
+    public const string CurveP521 = "1.3.132.0.35";
 
     public static HashAlgorithmName? HashFor(string? oid) => oid switch
     {
