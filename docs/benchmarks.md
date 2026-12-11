@@ -108,16 +108,16 @@ PdfPig figure is the better of the two for each metric and category, best of 8 r
 
 | Generated set (62 files, exact truth) | Content error | Reading-order error |
 |---|---|---|
-| **OnePDF** | **0.3** | **1.2** |
+| **OnePDF** | **0.1** | **0.7** |
 | PdfPig, default | 21.9 | 22.7 |
 | PdfPig, layout pipeline | 5.6 | 10.7 |
 
 | Real-world set (92 files, 11 categories) | Content error | Reading-order error |
 |---|---|---|
-| **OnePDF** | **5.6** | **15.9** |
+| **OnePDF** | **4.6** | **8.2** |
 | PdfPig, best of default and layout | 13.5 | 36.5 |
 
-How it is measured, and the per-category tables: [tools/OnePdf.Quality](https://github.com/recursive-ai-oss/onepdf-csharp/blob/main/tools/OnePdf.Quality/README.md) and
+The OnePDF rows were re-measured on 2026-12-11 with `tools/OnePdf.Quality all --set all` on the committed sets, at source commit 5e2039a (release 1.27.0 plus docs); the PdfPig rows are the recorded bar and were unchanged by that run. How it is measured, and the per-category tables: [tools/OnePdf.Quality](https://github.com/recursive-ai-oss/onepdf-csharp/blob/main/tools/OnePdf.Quality/README.md) and
 [testdata/realworld](https://github.com/recursive-ai-oss/onepdf-csharp/blob/main/testdata/realworld/README.md). Reference text is the PDF's text layer in logical order, so an extractor that
 emits right-to-left text in visual order scores worse by design.
 

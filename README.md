@@ -1,8 +1,8 @@
 # OnePDF
 
 **A pure-managed .NET PDF library that reads, repairs, edits, signs and creates PDFs, and extracts text in reading
-order.** Pure C# with no dependency beyond .NET itself, permissively licensed, and faster than PdfPig on every benchmark
-row. Untrusted files are read through safe, bounds-checked code with size limits on by default.
+order.** Pure C# with no dependency beyond .NET itself, permissively licensed, and faster than PdfPig with less memory on every row of its
+published benchmark. Untrusted files are read through safe, bounds-checked code with size limits on by default.
 
 [![NuGet](https://img.shields.io/nuget/v/RecursiveAI.OnePdf)](https://www.nuget.org/packages/RecursiveAI.OnePdf)
 [![NuGet: Layout](https://img.shields.io/nuget/v/RecursiveAI.OnePdf.Layout?label=layout)](https://www.nuget.org/packages/RecursiveAI.OnePdf.Layout)
@@ -13,12 +13,11 @@ row. Untrusted files are read through safe, bounds-checked code with size limits
 ## Why OnePDF
 
 - **Reading is fast and light.** Against PdfPig 0.1.16 on the same files it opens a damaged file that needs repair 4×
-  faster, extracts a scanned 40-page document with an OCR layer 4.6× faster at the default degree of parallelism (single
-  thread: 1.9×), and uses less memory on every row
-  ([every row, with the method](docs/benchmarks.md)).
+  faster and extracts a scanned 40-page document with an OCR layer 4.6× faster at the default degree of parallelism
+  (single thread: 1.9×) ([every row, with the method](docs/benchmarks.md)).
 - **Text comes out in reading order.** Glyphs, words, lines and blocks, following the structure tree of tagged files and
-  the geometry otherwise, with right-to-left and vertical text. On 92 real-world PDFs the reading-order error is 15.9%
-  against PdfPig's best of 36.5%, and the content error 5.6% against 13.5%
+  the geometry otherwise, with right-to-left and vertical text. On 92 real-world PDFs the reading-order error is 8.2%
+  against PdfPig's best of 36.5%, and the content error 4.6% against 13.5%
   ([how it is measured](docs/benchmarks.md#text-extraction-quality)).
 - **It opens what is out there.** Cross-reference tables and streams, hybrid and incremental files, encryption up to
   AES-256, and a documented repair chain for broken files that records every fix as a diagnostic
@@ -31,7 +30,8 @@ row. Untrusted files are read through safe, bounds-checked code with size limits
 - **Safe on files you did not write.** No `unsafe` code. Limits on decoded size, expansion, nesting, recursion and page work
   are checked before the work they guard, the parsers are fuzzed, and nothing in a file is ever run or fetched. NativeAOT
   and trimming are supported ([security](docs/security.md)).
-- **No native code, no licence trap.** `MIT OR Apache-2.0`, no native binaries and no runtime dependency beyond .NET, unlike
+- **No native code, no licence trap.** `MIT OR Apache-2.0`, no native binaries and no runtime dependency beyond .NET: it
+  deploys to containers, Linux, macOS, Windows, ARM and NativeAOT with nothing extra to ship, and has no native crash surface. Unlike
   PDFium wrappers, [iText](https://itextpdf.com/) (AGPL or commercial) or
   [QuestPDF](https://www.questpdf.com/license/) (native Skia binaries, and a [licence](https://www.questpdf.com/license/) with conditions). Where OnePDF loses, [the docs say so](docs/benchmarks.md): PDFium and mutool use less peak memory, and it
   draws no pixels itself ([limitations](docs/limitations.md)).
