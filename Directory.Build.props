@@ -53,7 +53,7 @@
     <Version>1.27.0</Version>
     <RepositoryType>git</RepositoryType>
     <RepositoryUrl>https://github.com/recursive-ai-oss/onepdf-csharp</RepositoryUrl>
-    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <PackageProjectUrl>https://recursiveai.org/onepdf/</PackageProjectUrl>
   </PropertyGroup>
 
 </Project>
