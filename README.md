@@ -1,5 +1,7 @@
 # OnePDF
 
+[Website](https://recursiveai.org/onepdf/) · [Docs](https://recursiveai.org/onepdf/docs/) · [Cookbook](https://recursiveai.org/onepdf/cookbook/)
+
 **A pure-managed .NET PDF library that reads, repairs, edits, signs and creates PDFs, and extracts text in reading
 order.** Pure C# with no dependency beyond .NET itself, permissively licensed, and faster than PdfPig with less memory on every row of its
 published benchmark. Untrusted files are read through safe, bounds-checked code with size limits on by default.
