@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.28.0] - 2026-12-17
+
 ### Added
 
 - `PdfPage.UserSpaceToPageSpace`, `PageSpaceToUserSpace`, `ToPageSpace` and `ToUserSpace` (points and rectangles), and `PdfMatrix.TryInvert`: convert between default user space (annotation `/Rect`, redaction regions, stamps) and the upright page space that text extraction reports its bounds in, with `/Rotate`, the crop box and `/UserUnit` handled exactly as extraction does. The docs now define both spaces (`docs/reading.md`).
@@ -581,6 +583,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.28.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.0
 [1.27.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.27.0
 [1.26.3]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.3
 [1.26.2]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.2
