@@ -45,7 +45,7 @@ Console.WriteLine(pages[0].Text);                              // plain text, in
 // One page, by itself.
 PdfPageText text = doc.Pages[0].ExtractText();
 
-foreach (PdfTextWord w in text.Words)                          // words with positions (PDF points, y up)
+foreach (PdfTextWord w in text.Words)                          // words with positions (upright page space, see Coordinates)
     Console.WriteLine($"{w.Text} {w.Bounds}");
 
 foreach (PdfTextBlock block in text.Blocks)                    // blocks > lines > words, in reading order
@@ -66,6 +66,25 @@ then U+FFFD. OnePDF does no OCR.
 Whole-document `doc.ExtractText()` does not keep each page's glyph list, so a long document stays small; words, lines, blocks and every
 plain-text mode are still there, and `pageText.ReadGlyphs()` reads a page's glyphs on request. Single-page `page.ExtractText()` keeps
 them. Set `PdfTextOptions.RetainGlyphs` to choose either way.
+
+### Coordinates
+
+Extracted bounds (glyph, word, line and block) are in *upright page space*: points, origin at the bottom-left of the displayed crop box, y up, with `/Rotate` and `/UserUnit` applied. Annotation `/Rect`s, redaction regions, stamps and every other stored or written coordinate are in *default user space*, as stored, before `/Rotate`. `page.ToPageSpace` and `page.ToUserSpace` convert points and rectangles in either direction (the matrices are `page.UserSpaceToPageSpace` and `PageSpaceToUserSpace`); they agree exactly with extraction.
+
+```csharp
+PdfPage page = doc.Pages[0];
+PdfPageText text = page.ExtractText();
+
+// The words under each link annotation.
+foreach (PdfAnnotation link in page.Annotations.Where(a => a.Subtype == "Link"))
+{
+    PdfRectangle area = page.ToPageSpace(link.Rect);
+    var words = text.Words.Where(w => w.Bounds.Left < area.Right && w.Bounds.Right > area.Left && w.Bounds.Bottom < area.Top && w.Bounds.Top > area.Bottom);
+}
+
+// A word's bounds as a rectangle to write (a highlight, a redaction region).
+PdfRectangle rect = page.ToUserSpace(text.Words[0].Bounds);
+```
 
 ## Interpret a page
 

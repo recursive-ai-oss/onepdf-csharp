@@ -37,6 +37,27 @@ public readonly record struct PdfMatrix(double A, double B, double C, double D, 
     public (double X, double Y) Transform(double x, double y) =>
         ((A * x) + (C * y) + E, (B * x) + (D * y) + F);
 
+    /// <summary>
+    /// The inverse transform, when there is one. False (and the identity in <paramref name="inverse"/>) when the matrix is singular or
+    /// has a non-finite element.
+    /// </summary>
+    /// <param name="inverse">The matrix that undoes this one: <c>m.Then(inverse)</c> is the identity up to rounding.</param>
+    public bool TryInvert(out PdfMatrix inverse)
+    {
+        double det = Determinant;
+        if (!IsFinite || det == 0 || !double.IsFinite(det))
+        {
+            inverse = Identity;
+            return false;
+        }
+
+        double a = D / det, b = -B / det, c = -C / det, d = A / det;
+        double e = ((C * F) - (D * E)) / det;
+        double f = ((B * E) - (A * F)) / det;
+        inverse = new PdfMatrix(a, b, c, d, e, f);
+        return double.IsFinite(e) && double.IsFinite(f);
+    }
+
     /// <summary>The determinant of the linear part.</summary>
     public double Determinant => (A * D) - (B * C);
 

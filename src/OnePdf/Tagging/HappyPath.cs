@@ -466,25 +466,9 @@ internal sealed class HappyPath
 
         private void Cover(PdfPage page, PdfPageText text, PdfAnnotation annot, int id, int annotIndex)
         {
-            // Rect is in default user space; extraction reports upright space with the origin at the crop box corner (ISO 32000-2 8.3.2.3).
-            PdfRectangle rect = annot.Rect;
-            PdfRectangle box = page.CropBox;
-            double w = box.Width, h = box.Height;
-            (double X, double Y) P(double x, double y)
-            {
-                double dx = x - box.Left, dy = y - box.Bottom;
-                return page.Rotate switch
-                {
-                    90 => (dy, w - dx),
-                    180 => (w - dx, h - dy),
-                    270 => (h - dy, dx),
-                    _ => (dx, dy),
-                };
-            }
-
-            (double x0, double y0) = P(Math.Min(rect.Left, rect.Right), Math.Min(rect.Bottom, rect.Top));
-            (double x1, double y1) = P(Math.Max(rect.Left, rect.Right), Math.Max(rect.Bottom, rect.Top));
-            double left = Math.Min(x0, x1), right = Math.Max(x0, x1), bottom = Math.Min(y0, y1), top = Math.Max(y0, y1);
+            // Rect is in default user space; extraction reports upright page space (ISO 32000-2 8.3.2.3).
+            PdfRectangle area = page.ToPageSpace(annot.Rect);
+            double left = area.Left, right = area.Right, bottom = area.Bottom, top = area.Top;
             int bestBlock = -1, bestCount = 0;
             for (int b = 0; b < text.Blocks.Count; b++)
             {

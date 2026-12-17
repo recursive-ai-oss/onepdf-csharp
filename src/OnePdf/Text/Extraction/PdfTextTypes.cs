@@ -127,7 +127,7 @@ public sealed class PdfTextWord
     /// <summary>The word's text in logical order.</summary>
     public string Text => _text ??= _line!.Substring(_start, _length);
 
-    /// <summary>The bounding box in page space.</summary>
+    /// <summary>The bounding box in upright page space (points, origin at the bottom-left of the displayed crop box, y up, <c>/Rotate</c> and <c>/UserUnit</c> applied); convert with <see cref="PdfPage.ToUserSpace(PdfRectangle)"/> for an annotation rectangle or other write-side coordinate.</summary>
     public PdfRectangle Bounds { get; }
 
     /// <summary>Indices into <see cref="PdfPageText.Glyphs"/> of the glyphs that make up the word, in visual order along the reading direction.</summary>
@@ -205,7 +205,7 @@ public sealed class PdfTextLine
         return words;
     }
 
-    /// <summary>The bounding box in page space.</summary>
+    /// <summary>The bounding box in upright page space (points, origin at the bottom-left of the displayed crop box, y up, <c>/Rotate</c> and <c>/UserUnit</c> applied); convert with <see cref="PdfPage.ToUserSpace(PdfRectangle)"/> for an annotation rectangle or other write-side coordinate.</summary>
     public PdfRectangle Bounds { get; }
 
     /// <summary>The base direction used to put the line in logical order.</summary>
@@ -234,7 +234,7 @@ public sealed class PdfTextBlock
     /// <summary>The lines in reading order.</summary>
     public IReadOnlyList<PdfTextLine> Lines { get; }
 
-    /// <summary>The bounding box in page space.</summary>
+    /// <summary>The bounding box in upright page space (points, origin at the bottom-left of the displayed crop box, y up, <c>/Rotate</c> and <c>/UserUnit</c> applied); convert with <see cref="PdfPage.ToUserSpace(PdfRectangle)"/> for an annotation rectangle or other write-side coordinate.</summary>
     public PdfRectangle Bounds { get; }
 
     /// <summary>True when the block was recognised as a grid of short cells; its lines are rows.</summary>
@@ -289,10 +289,10 @@ public sealed class PdfPageText
     /// <summary>True when the glyphs were dropped after the analysis, so words carry no glyph indices.</summary>
     internal bool GlyphsWereDropped => _glyphsDropped;
 
-    /// <summary>Width of the upright page in points.</summary>
+    /// <summary>Width of the upright page in points (see <see cref="PdfPage.UserSpaceToPageSpace"/>).</summary>
     public double Width { get; }
 
-    /// <summary>Height of the upright page in points.</summary>
+    /// <summary>Height of the upright page in points (see <see cref="PdfPage.UserSpaceToPageSpace"/>).</summary>
     public double Height { get; }
 
     /// <summary>The glyphs that took part in extraction (after exclusions, ligature decomposition and <c>/ActualText</c>), in content order.</summary>

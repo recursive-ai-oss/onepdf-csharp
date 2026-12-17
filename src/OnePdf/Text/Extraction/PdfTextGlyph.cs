@@ -23,7 +23,9 @@ public readonly record struct PdfQuad(double X0, double Y0, double X1, double Y1
 
 /// <summary>
 /// One shown character as the text extractor sees it. Coordinates are in <b>upright page space</b>: points, origin at the
-/// bottom-left of the page as a viewer shows it (page <c>/Rotate</c> and the chosen box already applied), y up.
+/// bottom-left of the page as a viewer shows it (page <c>/Rotate</c>, <c>/UserUnit</c> and the crop box already applied), y up. Annotation
+/// rectangles and other stored coordinates are in default user space; <see cref="PdfPage.ToPageSpace(PdfRectangle)"/> and
+/// <see cref="PdfPage.ToUserSpace(PdfRectangle)"/> convert between the two.
 /// </summary>
 /// <remarks>
 /// <para>The glyph box in glyph space is x∈[0, <see cref="Advance"/>], y∈[<see cref="Descent"/>, <see cref="Ascent"/>] for horizontal writing and
@@ -42,7 +44,7 @@ public readonly struct PdfTextGlyph
     /// <summary>The font's name (<c>BaseFont</c> without a subset tag) or null.</summary>
     public string? FontName { get; init; }
 
-    /// <summary>Maps glyph space (em units) to page space; see the type remarks.</summary>
+    /// <summary>Maps glyph space (em units) to upright page space; see the type remarks and <see cref="PdfPage.UserSpaceToPageSpace"/>.</summary>
     public PdfTextMatrix Matrix { get; init; }
 
     /// <summary>The advance in em units along the writing direction (for vertical writing, the downward advance as a positive number).</summary>
@@ -104,13 +106,13 @@ public readonly struct PdfTextGlyph
         MarkedContentId = -1;
     }
 
-    /// <summary>The origin of the glyph in page space.</summary>
+    /// <summary>The origin of the glyph in upright page space (<see cref="PdfPage.ToUserSpace(double, double)"/> converts it to default user space).</summary>
     public (double X, double Y) Origin => (Matrix.E, Matrix.F);
 
     /// <summary>The em size in page units: the length of the matrix's y axis.</summary>
     public double Size => Math.Sqrt(Matrix.C * Matrix.C + Matrix.D * Matrix.D);
 
-    /// <summary>The corners of the glyph box in page space.</summary>
+    /// <summary>The corners of the glyph box in upright page space.</summary>
     public PdfQuad Quad
     {
         get
@@ -120,7 +122,7 @@ public readonly struct PdfTextGlyph
         }
     }
 
-    /// <summary>The axis-aligned bounding box of <see cref="Quad"/>.</summary>
+    /// <summary>The axis-aligned bounding box of <see cref="Quad"/>, in upright page space; <see cref="PdfPage.ToUserSpace(PdfRectangle)"/> converts it to default user space.</summary>
     public PdfRectangle Bounds
     {
         get
@@ -209,10 +211,10 @@ public sealed class PdfPageGlyphs
     /// <summary>Zero-based page index.</summary>
     public int PageIndex { get; }
 
-    /// <summary>Width of the upright page in points.</summary>
+    /// <summary>Width of the upright page in points (see <see cref="PdfPage.UserSpaceToPageSpace"/>).</summary>
     public double Width { get; }
 
-    /// <summary>Height of the upright page in points.</summary>
+    /// <summary>Height of the upright page in points (see <see cref="PdfPage.UserSpaceToPageSpace"/>).</summary>
     public double Height { get; }
 
     /// <summary>How many glyphs the page holds (also after they were taken over by an analysis).</summary>
