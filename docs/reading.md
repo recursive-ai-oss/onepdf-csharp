@@ -76,7 +76,7 @@ PdfPage page = doc.Pages[0];
 PdfPageText text = page.ExtractText();
 
 // The words under each link annotation.
-foreach (PdfAnnotation link in page.Annotations.Where(a => a.Subtype == "Link"))
+foreach (PdfAnnotation link in page.Links)
 {
     PdfRectangle area = page.ToPageSpace(link.Rect);
     var words = text.Words.Where(w => w.Bounds.Left < area.Right && w.Bounds.Right > area.Left && w.Bounds.Bottom < area.Top && w.Bounds.Top > area.Bottom);
