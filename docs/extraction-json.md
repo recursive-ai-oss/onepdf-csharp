@@ -15,7 +15,8 @@ deterministic.
 ## Coordinate space
 
 All coordinates are in *upright page space*: points, origin at the bottom-left of the page as a viewer shows it (page
-`/Rotate` and box already applied), y up. A box is `[left, bottom, right, top]`.
+`/Rotate`, `/UserUnit` and the crop box already applied), y up. A box is `[left, bottom, right, top]`.
+Annotation rectangles and other stored coordinates are in default user space; `PdfPage.ToPageSpace` and `ToUserSpace` convert between the two (see `reading.md`).
 
 ## Shape
 

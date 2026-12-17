@@ -241,6 +241,18 @@ public class TaggingHappyPathTests
     }
 
     [Fact]
+    public void LinkOnAPageWithAUserUnitStillFindsItsWords()
+    {
+        // Extraction reports page space in points of the displayed page (user units times two here); the rectangle is in user units.
+        byte[] src = Make([new PageSpec(T(72, 600, "Para visit the harbor site now") + T(72, 500, "Para other."), Entries: "/UserUnit 2 /Annots [100 0 R]")],
+            b => b.Obj(100, "<< /Type /Annot /Subtype /Link /Rect [104 596 190 614] /Border [0 0 0] /A << /S /URI /URI (https://example.com/) >> >>"));
+        byte[] tagged = Happy(src, ByPrefix, null, out PdfTaggingResult r);
+        Assert.Equal(1, r.AnnotationsTagged);
+        using PdfDocument d = PdfDocument.Open(tagged);
+        Assert.Equal("P Link P", Roles(d));
+    }
+
+    [Fact]
     public void LinksCanBeLeftAlone()
     {
         byte[] tagged = Happy(WithLink("[104 596 190 614]"), ByPrefix, new PdfTagOptions { TagLinks = false }, out PdfTaggingResult r);

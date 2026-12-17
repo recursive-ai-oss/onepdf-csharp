@@ -81,7 +81,7 @@ public sealed class PdfAnnotation
     /// <summary>The subtype without the slash (<c>Link</c>, <c>Text</c>, <c>Highlight</c>, <c>Widget</c>, <c>FileAttachment</c> and so on); empty when missing.</summary>
     public string Subtype => Dictionary.GetName("Subtype") ?? string.Empty;
 
-    /// <summary>The annotation rectangle in default user space; an empty rectangle at the origin when missing or malformed.</summary>
+    /// <summary>The annotation rectangle in default user space (before <c>/Rotate</c>; <see cref="PdfPage.ToPageSpace(PdfRectangle)"/> gives the upright page space of extracted text bounds); an empty rectangle at the origin when missing or malformed.</summary>
     public PdfRectangle Rect => PdfRectangle.From(Dictionary.Get("Rect")) ?? default;
 
     /// <summary>The text of <c>/Contents</c>, or null.</summary>

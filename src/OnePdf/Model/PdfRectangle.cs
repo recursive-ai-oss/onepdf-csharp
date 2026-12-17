@@ -1,7 +1,7 @@
 namespace OnePdf;
 
 /// <summary>
-/// A rectangle in default user space (points, y up). Rectangles read from a file are normalized so that
+/// A rectangle in default user space (points, y up, before <c>/Rotate</c>; <see cref="PdfPage.ToPageSpace(PdfRectangle)"/> converts it to the upright page space of extracted text). Rectangles read from a file are normalized so that
 /// <see cref="Left"/> &lt;= <see cref="Right"/> and <see cref="Bottom"/> &lt;= <see cref="Top"/> (ISO 32000-2 7.9.5 allows any two
 /// opposite corners).
 /// </summary>

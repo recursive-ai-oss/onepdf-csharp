@@ -7,6 +7,7 @@ Every page has a media box and optional crop, bleed, trim and art boxes, a clock
 - `page.MediaBox`, `CropBox`, `BleedBox`, `TrimBox`, `ArtBox` are the *effective* rectangles. The media box and crop box and `Rotate` are inherited from the page tree. The crop box defaults to the media box; the other three default to the crop box. Every box is clipped to the media box (a box that misses it reads as its default). A malformed entry reads as its default with a diagnostic.
 - `page.GetBox(PdfPageBox)` is the same by name, and `page.HasExplicitBox(PdfPageBox)` tells a stored box from a default.
 - `page.GetDisplaySize(box, applyRotate, applyUserUnit)` returns a `PdfPageSize`: points after `/Rotate` (width and height swap at 90 and 270) and `/UserUnit`, with `WidthInches`, `HeightInches`, `WidthMillimeters` and `HeightMillimeters`. The interpreter's `PdfInterpretOptions.Box` uses the same box choice.
+- `page.UserSpaceToPageSpace` (and `PageSpaceToUserSpace`, `ToPageSpace`, `ToUserSpace` for points and rectangles) maps default user space to *upright page space*: the crop box as displayed, origin bottom-left, y up, with `/Rotate` and `/UserUnit` applied. Text extraction reports bounds in that space; annotation rectangles are in default user space.
 - `page.GetBoxColorInfo(box)` returns the page's `/BoxColorInfo` entry for the crop, bleed, trim or art box (colour, line width, solid or dashed with dash pattern; Table 394 defaults), or null.
 
 ## Editing existing pages (`AllowEditing`)

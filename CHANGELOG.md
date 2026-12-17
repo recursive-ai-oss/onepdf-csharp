@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `PdfPage.UserSpaceToPageSpace`, `PageSpaceToUserSpace`, `ToPageSpace` and `ToUserSpace` (points and rectangles), and `PdfMatrix.TryInvert`: convert between default user space (annotation `/Rect`, redaction regions, stamps) and the upright page space that text extraction reports its bounds in, with `/Rotate`, the crop box and `/UserUnit` handled exactly as extraction does. The docs now define both spaces (`docs/reading.md`).
+
+### Fixed
+
+- Tagging happy path: a link annotation on a page with `/UserUnit` other than 1 is matched to the text block under it (the conversion ignored the unit).
+
 ## [1.27.0] - 2026-12-11
 
 ### Added

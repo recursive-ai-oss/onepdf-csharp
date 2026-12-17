@@ -98,6 +98,59 @@ public sealed partial class PdfPage
         return applyRotate && Rotate is 90 or 270 ? new PdfPageSize(h, w) : new PdfPageSize(w, h);
     }
 
+    // ---- coordinate spaces ----
+
+    /// <summary>
+    /// The transform from default user space (where <see cref="PdfAnnotation.Rect"/>, redaction regions and every other stored or
+    /// written coordinate lives) to <i>upright page space</i>, the space that text extraction reports its bounds in: points, origin at the
+    /// bottom-left corner of the displayed <see cref="CropBox"/>, y up, with <see cref="Rotate"/> and <see cref="UserUnit"/> applied.
+    /// It is the interpreter's page transform for default <see cref="PdfInterpretOptions"/> followed by the flip to y up, so it agrees
+    /// with extraction exactly, including the fallback to US Letter for a crop box without area.
+    /// </summary>
+    public PdfMatrix UserSpaceToPageSpace
+    {
+        get
+        {
+            PdfPageInfo info = OnePdf.Content.PageGeometry.Compute(this, new PdfInterpretOptions(), static _ => { });
+            // The output space of the interpreter is y down; extraction flips it with (1 0 0 -1 0 height).
+            return info.BaseMatrix.Then(new PdfMatrix(1, 0, 0, -1, 0, info.Height));
+        }
+    }
+
+    /// <summary>The inverse of <see cref="UserSpaceToPageSpace"/>: upright page space back to default user space.</summary>
+    public PdfMatrix PageSpaceToUserSpace => UserSpaceToPageSpace.TryInvert(out PdfMatrix inverse) ? inverse : PdfMatrix.Identity;
+
+    /// <summary>Maps a point from default user space to upright page space (see <see cref="UserSpaceToPageSpace"/>).</summary>
+    /// <param name="x">X in default user space.</param>
+    /// <param name="y">Y in default user space.</param>
+    public (double X, double Y) ToPageSpace(double x, double y) => UserSpaceToPageSpace.Transform(x, y);
+
+    /// <summary>Maps a point from upright page space to default user space (see <see cref="UserSpaceToPageSpace"/>).</summary>
+    /// <param name="x">X in upright page space.</param>
+    /// <param name="y">Y in upright page space.</param>
+    public (double X, double Y) ToUserSpace(double x, double y) => PageSpaceToUserSpace.Transform(x, y);
+
+    /// <summary>
+    /// Maps a rectangle from default user space (an annotation <c>/Rect</c>, for instance) to upright page space, the space of
+    /// <see cref="OnePdf.Text.PdfTextWord.Bounds"/>. The result is the bounds of the four transformed corners, so it is normalized and a rotated page
+    /// swaps the width and height.
+    /// </summary>
+    /// <param name="rectangle">The rectangle in default user space.</param>
+    public PdfRectangle ToPageSpace(PdfRectangle rectangle) => Transform(UserSpaceToPageSpace, rectangle);
+
+    /// <summary>
+    /// Maps a rectangle from upright page space (a word's, line's or block's bounds) to default user space, ready for an annotation
+    /// <c>/Rect</c>, a redaction region or a stamp. The result is the bounds of the four transformed corners.
+    /// </summary>
+    /// <param name="rectangle">The rectangle in upright page space.</param>
+    public PdfRectangle ToUserSpace(PdfRectangle rectangle) => Transform(PageSpaceToUserSpace, rectangle);
+
+    private static PdfRectangle Transform(in PdfMatrix m, PdfRectangle r)
+    {
+        PdfBounds b = m.TransformBounds(new PdfBounds(r.Left, r.Bottom, r.Right, r.Top));
+        return new PdfRectangle(b.Left, b.Bottom, b.Right, b.Top);
+    }
+
     // ---- editing ----
 
     /// <summary>
