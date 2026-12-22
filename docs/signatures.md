@@ -1,5 +1,8 @@
 # Signatures: verifying, signing, two-phase signing and the signed bytes
 
+> [!WARNING]
+> **Don't rely on `IsValid` for PDFs you receive.** In versions 1.4.0 to 1.28.0, it can be true for a PDF that was changed after it was signed. Until a fixed version is out, check PDFs from other people with another tool. Signing PDFs is not affected.
+
 OnePDF reads the signatures in a PDF as data, checks them, and writes new ones. It never runs anything in the file and never touches a
 network: no certificate downloads, no OCSP or CRL fetches, no time-stamp requests (the time-stamp authority and any remote signer are
 reached only through callbacks you supply). Verification is on demand; opening a document does no signature work.
