@@ -167,7 +167,8 @@ form filling and signing, 3 also annotations. A field lock's `/P` can lower it. 
 - **Level 3:** also adding annotations that show nothing, removing ones that showed nothing, and changing an annotation's `/M`, `/NM`
   or `/CreationDate`. Any other added or changed annotation couldn't be checked.
 - **Field locks:** a `/Lock` dictionary on a signature field, or a FieldMDP transform in the signature's `/Reference`, of this or an
-  earlier signature: `All`, `Include` or `Exclude` with field names. A change to a locked field is not allowed whatever the level.
+  earlier signature: `All`, `Include` or `Exclude` with field names. A name in an `Include` list also covers the
+  fields below it. A change to a locked field is not allowed whatever the level.
 
 #### What counts as showing nothing
 

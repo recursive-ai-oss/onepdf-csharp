@@ -4,9 +4,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.28.2] - 2026-12-23
+
+### Security
+
+- The look of a signed form field could still be changed in some viewers without making the signature invalid.
+- Fields below a locked parent field now count as locked.
+
 ### Fixed
 
-- Saving a document opened with `AllowEditing` no longer rewrites what it did not change. Numbers (`612.00`, `576.0`, `+5`), strings (hexadecimal or literal, escapes, line breaks), names (`/A#42`) and entries with the value `null` are written back as the file had them, so filling in a form, adding a signature or adding a time-stamp no longer makes an earlier signature fail its check only because something was written differently. Encrypted strings are encrypted again from their value. PDF/A and PDF/UA saves write everything in the normal form, as before.
+- **Fixes the known issue in 1.28.1:** adding a signature or filling in a field with OnePDF could make an earlier signature count as not valid although nothing else had changed. Saving a document opened with `AllowEditing` no longer rewrites what it did not change. Numbers (`612.00`, `576.0`, `+5`), strings (hexadecimal or literal, escapes, line breaks), names (`/A#42`) and entries with the value `null` are written back as the file had them, so filling in a form, adding a signature or adding a time-stamp no longer makes an earlier signature fail its check only because something was written differently. Encrypted strings are encrypted again from their value. PDF/A and PDF/UA saves write everything in the normal form, as before.
 
   Not covered: a comment inside an object is not written back when the object is rewritten, and an earlier signature can then be reported as not valid.
 
@@ -622,6 +629,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.28.2]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.2
 [1.28.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.1
 [1.28.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.0
 [1.27.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.27.0
