@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Threading;
 
 namespace OnePdf.Filters;
@@ -22,7 +23,14 @@ namespace OnePdf.Filters;
 /// <c>/EndOfLine</c> announces them; in mixed mode a tag bit after the EOL selects 1-D (1) or 2-D (0) coding. If no EOL precedes a row of a
 /// mixed stream, one row in every K is taken as 1-D. Two EOLs with no row between them (the start of RTC, or EOFB in Group 4) end the data;
 /// in Group 3, two EOLs separated by fill with row data after them are taken as a damaged row instead. Group 3 data also ends where only
-/// zero bits remain. With <c>/EncodedByteAlign</c> a row with no EOL starts on a byte boundary.</para>
+/// zero bits remain. With <c>/EncodedByteAlign</c> a row with no EOL starts on a byte boundary (ISO 32000-2 Table 11).</para>
+/// <para>With <c>/EncodedByteAlign</c> the same bits can then mean two things. Up to 7 zeros of padding followed by a white code that
+/// begins with 4 to 7 zeros (the make-up codes from 1792 begin with 7) reads like an EOL, which some encoders also write after padding
+/// (ITU-T T.4 4.1.2 and 4.1.3). This is only possible where a one-dimensional row is due. Both readings are tried: the padding reading
+/// is a row starting on the next byte boundary, the EOL reading is the row (or return-to-control code) after the EOL; a row counts when
+/// it decodes to exactly <c>/Columns</c> within the data. The EOL reading is preferred when <c>/EndOfLine</c> is true or an earlier row
+/// followed an EOL that could not have been padding, otherwise the padding reading. The preferred reading stands unless only the other
+/// one works; when neither does, the preferred one is decoded and its damage or truncation reported.</para>
 /// <para>Bounds: <c>/Columns</c> up to 2^24; rows × bytes-per-row is checked against the decoded-size cap before any buffer is
 /// sized for it, and decoding stops at the cap with <see cref="FilterIssues.LimitExceeded"/>.</para>
 /// </remarks>
@@ -190,6 +198,17 @@ internal static class CcittFax
             return Position != start;
         }
 
+        /// <summary>
+        /// Whether the eleven or more zeros and the 1 here, which read as an EOL, could also be the padding up to the next byte
+        /// boundary and the start of a code word there (no code word begins with more than seven zeros).
+        /// </summary>
+        public readonly bool EolOrPadding()
+        {
+            int zeros = BitOperations.LeadingZeroCount((uint)Peek(16)) - 16;
+            int padding = (int)(-Position & 7);
+            return zeros >= 11 && zeros - padding <= 7;
+        }
+
         public void Skip(int n) => Position += n;
 
         public void Align() => Position = (Position + 7) & ~7L;
@@ -279,6 +298,7 @@ internal static class CcittFax
         long rows = 0;
         int sinceOneD = 0;
         bool anyDamage = false;
+        bool expectEol = p.EndOfLine; // or an EOL that could not have been padding has been followed by a good row
 
         while (rows < rowsWanted)
         {
@@ -298,6 +318,7 @@ internal static class CcittFax
             // --- Row start: fill bits, EOL, tag bit, byte alignment, end-of-block.
             bool oneD;
             bool lostRow = false;
+            bool certainEol = false;
             if (k < 0)
             {
                 if (byteAlign)
@@ -318,7 +339,9 @@ internal static class CcittFax
                 bool tagOneD = true;
                 bool endOfData = false;
                 long save = bits.Position;
-                while (true)
+                bool unsure = byteAlign && (k == 0 || sinceOneD % k == 0) && bits.EolOrPadding();
+                bool padding = unsure && ReadsAsPadding(bits, k > 0, expectEol, reference, current, width);
+                while (!padding)
                 {
                     // Any amount of fill may come before an EOL (ITU-T T.4 4.1.3), declared by /EndOfLine or not (ISO 32000-2 7.4.6).
                     bool filled = bits.SkipFill();
@@ -362,6 +385,7 @@ internal static class CcittFax
                 }
                 else
                 {
+                    certainEol = !unsure;
                     oneD = k == 0 || tagOneD;
                 }
             }
@@ -424,6 +448,8 @@ internal static class CcittFax
                 rr = RowResult.Truncated; // the last code ran past the end of the data
             }
 
+            expectEol |= certainEol && rr == RowResult.Ok;
+
             if (rr == RowResult.Truncated)
             {
                 issues |= FilterIssues.Truncated;
@@ -454,6 +480,37 @@ internal static class CcittFax
             issues |= FilterIssues.Truncated;
             CompressedFilters.Note(ref message, $"CCITT data holds {rows} of the {p.Rows} declared rows.");
         }
+    }
+
+    // Decides between the two readings described in the class remarks. The row buffer is only scratch space here.
+    // No row decodes across eleven zeros, so each trial ends by the next place where this can be asked again: the work stays linear.
+    private static bool ReadsAsPadding(Bits bits, bool tagged, bool expectEol, Line reference, Line scratch, int width)
+    {
+        Bits plain = bits;
+        plain.Align();
+        bool plainRow = DecodeRow1D(ref plain, scratch, width) == RowResult.Ok;
+        if (plainRow != expectEol)
+        {
+            return plainRow; // the padding reading is preferred and works, or the EOL reading is preferred and padding does not work
+        }
+
+        Bits marked = bits;
+        marked.SkipFill();
+        marked.Skip(12);
+        bool oneD = true;
+        if (tagged)
+        {
+            oneD = marked.Peek(1) == 1;
+            marked.Skip(1);
+        }
+
+        Bits after = marked;
+        after.SkipFill();
+        bool endsData = after.Peek(12) == 1 || (expectEol && marked.AtPadding);
+        bool markedRow = !endsData
+            && (oneD ? DecodeRow1D(ref marked, scratch, width) : DecodeRow2D(ref marked, reference, scratch, width)) == RowResult.Ok
+            && marked.Left >= 0;
+        return !endsData && !markedRow; // padding: it fails too but is preferred, or it is the only reading that works
     }
 
     // Whether anything but fill, further EOLs and padding comes after the EOL the reader is on.

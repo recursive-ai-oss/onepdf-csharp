@@ -8,7 +8,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
-- **Some fax-compressed images were decoded wrongly.** `CCITTFaxDecode` data in Group 3 (`/K` 0 or more) with fill bits before its end-of-line codes came out with wrong rows unless the file also set `/EndOfLine true`. Fill bits are now accepted before any end-of-line code, as ITU-T T.4 and ISO 32000-2 7.4.6 allow. Zero bytes after the last row no longer cause a warning about damaged data or a wrong last row. All earlier versions are affected.
+- **Some fax-compressed images were decoded wrongly.** `CCITTFaxDecode` data in Group 3 (`/K` 0 or more) with fill bits before its end-of-line codes came out with wrong rows unless the file also set `/EndOfLine true`. Fill bits are now accepted before any end-of-line code, as ITU-T T.4 and ISO 32000-2 7.4.6 allow. Zero bytes after the last row no longer cause a warning about damaged data or a wrong last row. With `/EncodedByteAlign true`, four padding bits before a row without an end-of-line code could be read as part of such a code, so rows were lost or damaged. All earlier versions are affected.
 
 ## [1.28.2] - 2026-12-23
 
