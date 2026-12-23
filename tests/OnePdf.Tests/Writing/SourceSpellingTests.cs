@@ -167,7 +167,7 @@ public class SourceSpellingTests
         b.Obj(1, "<< /Type /Catalog /Pages 2 0 R >>").Obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
             .Obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612.00 0.7999999999999999] >>");
         long at = b.XrefTable(4);
-        using PdfDocument source = PdfDocument.Open(b.Trailer("/Size 4 /Root 1 0 R", at).ToArray());
+        using PdfDocument source = Open(b.Trailer("/Size 4 /Root 1 0 R", at).ToArray());
         using PdfDocument target = Open(PdfBuilder.Simple());
         target.ImportPages(source);
         Assert.Contains("[ 0 0 612.00 0.7999999999999999]", Encoding.Latin1.GetString(Save(target, incremental: false)));

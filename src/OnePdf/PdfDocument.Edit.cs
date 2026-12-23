@@ -48,6 +48,9 @@ public sealed partial class PdfDocument
     /// </remarks>
     public bool IsEditable => _pinned is not null;
 
+    // True from the first object parsed, unlike IsEditable, which starts once the document is loaded.
+    internal bool KeepsSpelling => _options.AllowEditing;
+
     internal void EnsureEditable(int view)
     {
         if (_pinned is null)

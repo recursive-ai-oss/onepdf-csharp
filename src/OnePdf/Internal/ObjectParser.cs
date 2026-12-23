@@ -27,6 +27,9 @@ internal sealed class ObjectParser
     private readonly int _generation;
     private Frame[] _stack = [];
 
+    // How objects were written is remembered only for documents that can save them again as an update, so reading costs nothing.
+    private readonly bool _keepSpelling;
+
     public ObjectParser(Lexer lexer, PdfResolver? resolver, PdfLimits limits, DiagnosticBag? diag, int objectNumber = -1, PdfDocument? decrypting = null, int generation = 0)
     {
         _decrypting = decrypting;
@@ -36,6 +39,7 @@ internal sealed class ObjectParser
         _maxDepth = limits.MaxNestingDepth;
         _diag = diag;
         _objNum = objectNumber;
+        _keepSpelling = resolver?.Doc.KeepsSpelling == true;
     }
 
     /// <summary>Rough bytes of managed memory the objects built so far take, for the cache budget.</summary>
@@ -100,21 +104,33 @@ internal sealed class ObjectParser
                     break;
                 case TokenKind.Real:
                     var real = Count(new PdfReal(t.Real), 24);
-                    EstimatedBytes += SourceSpelling.Real(real, _lx, t.Start);
+                    if (_keepSpelling)
+                    {
+                        EstimatedBytes += SourceSpelling.Real(real, _lx, t.Start);
+                    }
+
                     value = real;
                     break;
                 case TokenKind.String:
                     if (_decrypting is not null && depth > 0 && _stack[depth - 1].Dict is not null && _stack[depth - 1].Key == "Contents")
                     {
                         var stored = new PdfString(t.Bytes!);
-                        EstimatedBytes += SourceSpelling.String(stored, _lx, t.Start);
+                        if (_keepSpelling)
+                        {
+                            EstimatedBytes += SourceSpelling.String(stored, _lx, t.Start);
+                        }
+
                         _stack[depth - 1].RawContents = stored;
                     }
 
                     if (_decrypting is null)
                     {
                         var text = Count(new PdfString(t.Bytes!), 32 + t.Bytes!.Length);
-                        EstimatedBytes += SourceSpelling.String(text, _lx, t.Start);
+                        if (_keepSpelling)
+                        {
+                            EstimatedBytes += SourceSpelling.String(text, _lx, t.Start);
+                        }
+
                         value = text;
                     }
                     else
@@ -255,7 +271,7 @@ internal sealed class ObjectParser
             f.Dict!.Set(f.Key, value);
             EstimatedBytes += 56;
         }
-        else
+        else if (_keepSpelling)
         {
             SourceSpelling.Null(f.Dict!, f.Key);
             EstimatedBytes += 64;
@@ -266,6 +282,11 @@ internal sealed class ObjectParser
 
     private string Spelled(in Token name)
     {
+        if (!_keepSpelling)
+        {
+            return name.Text!;
+        }
+
         long memory = 0;
         string result = SourceSpelling.Name(name.Text!, _lx, name.Start, ref memory);
         EstimatedBytes += memory;
@@ -294,9 +315,13 @@ internal sealed class ObjectParser
 
         PdfInteger integer = Count(new PdfInteger(t.Int), 24);
         long after = _lx.Position;
-        _lx.Position = end;
-        EstimatedBytes += SourceSpelling.Integer(integer, _lx, t.Start);
-        _lx.Position = after;
+        if (_keepSpelling)
+        {
+            _lx.Position = end;
+            EstimatedBytes += SourceSpelling.Integer(integer, _lx, t.Start);
+            _lx.Position = after;
+        }
+
         return integer;
     }
 
