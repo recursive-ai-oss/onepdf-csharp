@@ -4,6 +4,39 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.28.1] - 2026-12-23
+
+### Security
+
+- **Signature verification: a changed PDF could be reported as valid.** In versions 1.4.0 to 1.28.0, `PdfSignatureVerification.IsValid` could be true for a PDF whose visible content was changed after it was signed. The check of what follows a signature is now much stricter. **If you relied on `IsValid` for PDFs you received, verify them again with this version.** Signing PDFs was not affected.
+
+  What stays allowed after signing:
+
+  - further signatures that show nothing, or whose signer the caller trusts;
+  - time-stamps that show nothing, and validation data;
+  - the document's information, such as its title and dates;
+  - filling in text and list fields that were empty and showed nothing when the document was signed (ticking a check box or choosing a radio button isn't covered);
+  - additions that show nothing, such as an empty form field without a box.
+
+  The signer's own permissions can narrow this further. Anything else that could change what a page shows makes the result not valid: it isn't allowed, or it couldn't be checked. That includes comments, highlights and other markup. Anyone can fill in an empty field, and a trusted later signer can cover page content. Don't take a valid result as proof that no viewer can show anything but what was signed; see `docs/signatures.md`.
+
+### Added
+
+- `PdfSignatureChange.IsUncheckedVisibleContent` and `PdfSignatureVerification.HasOnlyUncheckedVisibleContent` tell "couldn't be checked" apart from "not allowed".
+- `PdfSignatureVerifyOptions.AllowUncheckedVisibleContent` (off by default) accepts such changes, for applications that show them to a person. Anyone can make such a change without a signing key, so read its documentation before turning it on. With it on, markup added after signing is accepted whether or not a later signature follows; before, a later signature made the same markup count as not allowed.
+
+### Changed
+
+Honest files that were valid before can now be reported as not valid:
+
+- **A later visible signature** counts only if its signer chains to one of your `TrustAnchors` (or to the system store, if you use it). If you trust only the first signer, a document signed by several people can become not valid.
+- **An empty signature field with a visible box**, added after the first signature, makes that signature not valid. Put all signature fields into the document before the first signature.
+- **Check boxes and radio buttons:** ticking or changing one after signing couldn't be checked, so the file isn't valid.
+- **Form filling:** some tools change more than the field's value, for example they ask viewers to redraw the whole form or write its settings differently. Files filled in with such tools after signing are no longer valid.
+- **Markup** such as comments and highlights added after signing couldn't be checked, so the file isn't valid.
+- **Files that readers could take in more than one way** after signing get `PdfSignatureCoverage.Unknown`, for example if an older version of an object still in use can be found in the file.
+- **`AnalyzeModifications = false`:** a file that was changed after signing now gets `Unknown` and isn't valid. `Integrity` and `SignatureCheck` still tell whether the signature itself is intact.
+
 ## [1.28.0] - 2026-12-17
 
 ### Added
@@ -583,6 +616,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.28.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.1
 [1.28.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.0
 [1.27.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.27.0
 [1.26.3]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.26.3
