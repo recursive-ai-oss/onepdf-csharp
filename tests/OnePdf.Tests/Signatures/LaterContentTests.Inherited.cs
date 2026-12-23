@@ -62,4 +62,36 @@ public partial class LaterContentTests
     [InlineData("Tx", "Unchecked")]
     public void OnlyAChoiceFieldIsEmptyWithAnEmptyArray(string type, string expected) =>
         Expect(Enum.Parse<Verdict>(expected), Update(SignedWithChild(Child(), type, "/V []"), (8, Parent("9 0 R", "/V (999)", type))));
+
+    [Theory]
+    [InlineData("kid")]
+    [InlineData("parent")]
+    public void AFieldThatIsAStreamIsNotTakenForNone(string what)
+    {
+        byte[] file = what == "kid"
+            ? SignedWithChild(Stream(string.Empty, " /Subtype /Widget /Parent 8 0 R /T (total) /Ff 1 /Rect [10 100 100 120]"))
+            : SignedWithChild(Child("/T (total)", parent: 10), more: (10, Stream(string.Empty, " /Parent 8 0 R /Ff 1")));
+        Expect(Verdict.Refused, Update(file, (8, Parent("9 0 R", "/V (999)"))));
+    }
+
+    // No viewer reads a number, a name or an array as a field or an annotation.
+    [Theory]
+    [InlineData("5")]
+    [InlineData("/Name")]
+    [InlineData("[1]")]
+    public void AStrayEntryInTheListsDoesNotStopAFill(string stray)
+    {
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R " + stray)), (5, Form("4 0 R 8 0 R " + stray)), (8, Parent("9 0 R")), (9, Child()));
+        Expect(Verdict.Accepted, Update(file, (8, Parent("9 0 R", "/V (999)"))));
+    }
+
+    // Annotations that have nothing to do with the form do not use up what the walk may visit.
+    [Fact]
+    public void ManyOtherAnnotationsDoNotStopAFill()
+    {
+        string links = string.Concat(Enumerable.Repeat(" 20 0 R", 66_000));
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R" + links)), (5, Form("4 0 R 8 0 R")), (8, Parent("9 0 R")), (9, Child()),
+            (20, "<< /Type /Annot /Subtype /Link /Rect [0 0 1 1] /Border [0 0 0] >>"));
+        Expect(Verdict.Accepted, Update(file, (8, Parent("9 0 R", "/V (999)"))));
+    }
 }

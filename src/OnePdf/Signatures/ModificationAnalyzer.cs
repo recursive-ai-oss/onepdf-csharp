@@ -1407,9 +1407,12 @@ internal static class ModificationAnalyzer
         /// <summary>Whether a signature's lock covers this field.</summary>
         public bool IsFieldLocked(PdfDictionary field) => FieldName(field) is { } name && IsLocked(name);
 
+        private const int MaxLockedName = 4096;
+
         private bool IsLocked(string field)
         {
-            if (field == TooDeepField)
+            // A name too long or too deeply divided to look up part by part counts as locked wherever there is a lock.
+            if (field == TooDeepField || field.Length > MaxLockedName || field.AsSpan().Count('.') > MaxFieldDepth)
             {
                 return _locks.Count > 0;
             }
@@ -1417,8 +1420,28 @@ internal static class ModificationAnalyzer
             for (int i = 0; i < _locks.Count; i++)
             {
                 PdfSignatureLock l = _locks[i];
-                bool listed = _lockFields[i].Contains(field);
-                if (l.Action == PdfLockAction.All || (l.Action == PdfLockAction.Include && listed) || (l.Action == PdfLockAction.Exclude && !listed))
+                if (l.Action == PdfLockAction.All || (l.Action == PdfLockAction.Include && Covers(_lockFields[i], field))
+                    || (l.Action == PdfLockAction.Exclude && !_lockFields[i].Contains(field)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // A listed name covers that field and every field below it (ISO 32000-2 12.7.4.2: names are joined with periods).
+        private static bool Covers(HashSet<string> names, string field)
+        {
+            if (names.Contains(field))
+            {
+                return true;
+            }
+
+            HashSet<string>.AlternateLookup<ReadOnlySpan<char>> lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
+            for (int dot = field.IndexOf('.'); dot >= 0; dot = field.IndexOf('.', dot + 1))
+            {
+                if (lookup.Contains(field.AsSpan(0, dot)))
                 {
                     return true;
                 }

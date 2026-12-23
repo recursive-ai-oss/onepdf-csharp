@@ -56,6 +56,7 @@ internal sealed class LaterContent
     private readonly Dictionary<(PdfRevision, int, AppearanceAllows), PdfStream[]?> _read = []; // Per stream: what it draws, or null.
     private long _appearanceBytes; // What may still be decoded to judge appearances.
     private long _nodes;
+    private readonly long _walkBudget;
 
     public LaterContent(PdfDocument doc, PdfRevision signed, PdfRevision current, IReadOnlyList<PdfRevision> revs, PdfSignatureVerifyOptions options, SignatureChecks checks, CancellationToken ct)
     {
@@ -66,7 +67,7 @@ internal sealed class LaterContent
         _revs = revs;
         _options = options;
         _ct = ct;
-        _nodes = (1L << 22) + doc.FileLength;
+        _nodes = _walkBudget = (1L << 22) + doc.FileLength;
         _appearanceBytes = LaterContentLimits.MaxAllAppearanceBytes + doc.FileLength;
     }
 
@@ -316,13 +317,22 @@ internal sealed class LaterContent
         && (Get(rev, d, "A") is not { } a
             || (a is PdfDictionary action && Name(rev, action, "S") is "URI" or "GoTo" && Get(rev, action, "Next") is null));
 
-    // Viewers follow /Parent further than this library reads it.
+    // A value that a viewer may still read as a dictionary, or as something else than what belongs there.
+    private static bool IsOdd(PdfObject? value) => value is not (null or PdfNull or PdfDictionary);
+
+    // Viewers follow /Parent further than this library reads it, and may read a stream as a parent.
     private static bool HasShortChain(PdfRevision rev, PdfDictionary d)
     {
         PdfDictionary? current = d;
         for (int i = 0; i < LaterContentLimits.MaxDepth && current is not null; i++)
         {
-            current = Get(rev, current, "Parent") as PdfDictionary;
+            PdfObject? parent = Get(rev, current, "Parent");
+            if (IsOdd(parent))
+            {
+                return false;
+            }
+
+            current = parent as PdfDictionary;
         }
 
         return current is null;
@@ -688,7 +698,7 @@ internal sealed class LaterContent
             yield break;
         }
 
-        int left = LaterContentLimits.MaxNodes;
+        long left = _walkBudget; // Every annotation of every page is visited, however many there are.
         var work = new Stack<(PdfObject Raw, bool Page)>();
         var seen = new HashSet<(int, bool)>();
         bool Push(PdfObject? list, bool page)
@@ -712,14 +722,22 @@ internal sealed class LaterContent
             return true;
         }
 
-        bool read = Get(_current, catalog, "AcroForm") is not PdfDictionary form || Push(Get(_current, form, "Fields"), page: false);
+        PdfObject? acroForm = Get(_current, catalog, "AcroForm");
+        bool read = !IsOdd(acroForm) && (acroForm is not PdfDictionary form || Push(Get(_current, form, "Fields"), page: false));
         work.Push((root.Reference is { } top ? top : root, true));
         while (read && work.Count > 0)
         {
             _ct.ThrowIfCancellationRequested();
             (PdfObject raw, bool page) = work.Pop();
-            if ((raw is PdfReference r && !seen.Add((r.Number, page))) || _current.Resolve(raw) is not PdfDictionary d)
+            if (raw is PdfReference r && !seen.Add((r.Number, page)))
             {
+                continue;
+            }
+
+            PdfObject? node = _current.Resolve(raw);
+            if (node is not PdfDictionary d)
+            {
+                read = node is not PdfStream; // a viewer may read its dictionary; a stray number or name is nothing
                 continue;
             }
 
@@ -730,16 +748,16 @@ internal sealed class LaterContent
                 {
                     read = Push(Get(_current, d, "Kids"), page: true);
                 }
-                else if (Get(_current, d, "Annots") is PdfArray annots)
+                else
                 {
-                    read = Push(annots, page: false);
+                    read = Push(Get(_current, d, "Annots"), page: false);
                 }
 
                 continue;
             }
 
             read = Push(Get(_current, d, "Kids"), page: false);
-            if (!IsWidget(_current, d) || Get(_current, d, "V") is not (null or PdfNull) || Get(_current, d, "Parent") is not PdfDictionary)
+            if (!IsWidget(_current, d) || Get(_current, d, "V") is not (null or PdfNull) || Get(_current, d, "Parent") is null or PdfNull)
             {
                 continue;
             }
@@ -1024,8 +1042,10 @@ internal sealed class LaterContent
     private bool NeedsAppearances(bool signed)
     {
         PdfRevision rev = signed ? _signed : _current;
-        return rev.Catalog is { } catalog && Get(rev, catalog, "AcroForm") is PdfDictionary form
-            && Get(rev, form, "NeedAppearances") is not (null or PdfBoolean { Value: false });
+        PdfObject? acroForm = rev.Catalog is { } catalog ? Get(rev, catalog, "AcroForm") : null;
+        return acroForm is PdfDictionary form
+            ? Get(rev, form, "NeedAppearances") is not (null or PdfBoolean { Value: false })
+            : IsOdd(acroForm);
     }
 
     /// <summary>
@@ -1140,7 +1160,7 @@ internal sealed class LaterContent
             var chain = new HashSet<PdfDictionary>();
             for (PdfDictionary? d = node; d is not null; d = Get(_signed, d, "Parent") as PdfDictionary)
             {
-                if (--left < 0 || !chain.Add(d) || !CollectDefaultAppearance(d, settings))
+                if (--left < 0 || !chain.Add(d) || IsOdd(Get(_signed, d, "Parent")) || !CollectDefaultAppearance(d, settings))
                 {
                     return false;
                 }
@@ -1155,8 +1175,9 @@ internal sealed class LaterContent
             return found && !other;
         }
 
-        if (Get(_signed, catalog, "AcroForm") is PdfDictionary form
-            && (!CollectDefaultAppearance(form, settings) || !Push(fields, Get(_signed, form, "Fields"))))
+        PdfObject? acroForm = Get(_signed, catalog, "AcroForm");
+        if (IsOdd(acroForm)
+            || (acroForm is PdfDictionary form && (!CollectDefaultAppearance(form, settings) || !Push(fields, Get(_signed, form, "Fields")))))
         {
             return false;
         }
@@ -1229,7 +1250,13 @@ internal sealed class LaterContent
             left -= annots.Count;
             for (int i = 0; i < annots.Count; i++)
             {
-                if (_signed.Resolve(annots.GetRaw(i)) is not PdfDictionary annot)
+                PdfObject? entry = _signed.Resolve(annots.GetRaw(i));
+                if (entry is PdfStream)
+                {
+                    return false;
+                }
+
+                if (entry is not PdfDictionary annot)
                 {
                     continue;
                 }
@@ -1267,9 +1294,10 @@ internal sealed class LaterContent
     // own resources.
     private bool CollectAppearances(PdfRevision rev, PdfDictionary d, HashSet<string> names, bool wellFormed = false)
     {
-        if (Get(rev, d, "AP") is not PdfDictionary ap)
+        PdfObject? appearances = Get(rev, d, "AP");
+        if (appearances is not PdfDictionary ap)
         {
-            return true;
+            return !IsOdd(appearances);
         }
 
         var streams = new Stack<(PdfStream Stream, PdfDictionary? Resources)>();

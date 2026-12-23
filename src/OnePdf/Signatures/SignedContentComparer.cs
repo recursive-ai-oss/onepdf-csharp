@@ -341,7 +341,7 @@ internal sealed class SignedContentComparer
 
         if (item.Mode == Mode.Form)
         {
-            CompareForm(x as PdfDictionary, y as PdfDictionary, item);
+            CompareForm(x, y as PdfDictionary, item);
             return;
         }
 
@@ -603,9 +603,11 @@ internal sealed class SignedContentComparer
         }
     }
 
-    private void CompareForm(PdfDictionary? a, PdfDictionary? b, in Item item)
+    private void CompareForm(PdfObject? signed, PdfDictionary? b, in Item item)
     {
-        if (b is null)
+        // A form that was something else than a dictionary when signed may still have been read as one.
+        var a = signed as PdfDictionary;
+        if (b is null || IsOdd(signed))
         {
             Report(item, "the form definition");
             return;
@@ -618,6 +620,10 @@ internal sealed class SignedContentComparer
             if (!verdict.Allowed)
             {
                 Report(item, "the form definition");
+            }
+            else if (HoldsOddResources(b.GetRaw("DR")))
+            {
+                Report(item, "the form's default resources");
             }
             else if ((_level >= 2 && ChangesSignedDrawing(b)) || AddsUsableResources(null, b.GetRaw("DR")))
             {
@@ -635,6 +641,9 @@ internal sealed class SignedContentComparer
             PdfObject? y = b.GetRaw(key);
             switch (key)
             {
+                case "Fields" when IsOddList(_signed.Resolve(x)) || IsOddList(_current.Resolve(y)):
+                    Push(x, y, Mode.Shown, PdfChangeCategory.FormFieldValue, item);
+                    break;
                 case "Fields":
                     var before = _signed.Resolve(x) as PdfArray;
                     var after = _current.Resolve(y) as PdfArray;
@@ -701,6 +710,20 @@ private static bool IsSet(PdfObject? flag) => flag is not (null or PdfBoolean { 
         var a = _signed.Resolve(x) as PdfDictionary;
         var b = _current.Resolve(y) as PdfDictionary;
 
+        // Default resources that are not a plain dictionary may still be read as one. They must stay as they were, whatever the
+        // signed fields are.
+        if (IsOdd(_signed.Resolve(x)))
+        {
+            Push(x, y, Mode.Shown, PdfChangeCategory.Other, form);
+            return;
+        }
+
+        if (IsOdd(_current.Resolve(y)))
+        {
+            Report(form, "the form's default resources");
+            return;
+        }
+
         // Not only where the form may grow: a document time-stamp's own update gets the same answer. A refusal still stands.
         if (AddsUsableResources(x, y))
         {
@@ -726,7 +749,12 @@ private static bool IsSet(PdfObject? flag) => flag is not (null or PdfBoolean { 
         {
             var had = _signed.Resolve(a.GetRaw(category)) as PdfDictionary;
             var has = _current.Resolve(b.GetRaw(category)) as PdfDictionary;
-            if (a.GetRaw(category) is null || (had is not null && has is not null))
+            bool odd = IsOddCategory(category, _current.Resolve(b.GetRaw(category)));
+            if (a.GetRaw(category) is null && odd)
+            {
+                Report(form, "the form's default resources");
+            }
+            else if (a.GetRaw(category) is null || (had is not null && has is not null))
             {
                 foreach (string name in Keys(had ?? new PdfDictionary(null), has ?? new PdfDictionary(null)))
                 {
@@ -746,9 +774,25 @@ private static bool IsSet(PdfObject? flag) => flag is not (null or PdfBoolean { 
             }
             else
             {
-                Push(a.GetRaw(category), b.GetRaw(category), Mode.Shown, PdfChangeCategory.Other, form, soft: true);
+                odd |= IsOddCategory(category, _signed.Resolve(a.GetRaw(category)));
+                Push(a.GetRaw(category), b.GetRaw(category), Mode.Shown, PdfChangeCategory.Other, form, soft: !odd);
             }
         }
+    }
+
+    private static bool IsOddList(PdfObject? value) => value is not (null or PdfNull or PdfArray);
+
+    private static bool IsOdd(PdfObject? value) => value is not (null or PdfNull or PdfDictionary);
+
+    // A category is a dictionary; /ProcSet is an array of names (ISO 32000-2 14.2).
+    private static bool IsOddCategory(string category, PdfObject? value) => IsOdd(value) && !(category == "ProcSet" && value is PdfArray);
+
+    // Whether default resources that are all new, or one of their categories, are something other than they should be.
+    private bool HoldsOddResources(PdfObject? resources)
+    {
+        PdfObject? value = _current.Resolve(resources);
+        return IsOdd(value)
+            || (value is PdfDictionary d && d.Keys.Any(k => IsOddCategory(k, _current.Resolve(d.GetRaw(k)))));
     }
 
     // Whether the default resources gain anything (the first dictionary, a category or a name) while a signed field may use
