@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -820,6 +821,7 @@ internal static class FormFiller
             if (from is PdfDictionary fd)
             {
                 var td = (PdfDictionary)to;
+                SourceSpelling.CopyNulls(fd, td);
                 foreach (string k in fd.Keys.ToArray())
                 {
                     PdfObject? child = fd.GetRaw(k);

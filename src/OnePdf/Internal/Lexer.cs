@@ -218,6 +218,15 @@ internal sealed class Lexer : IDisposable
         }
     }
 
+    /// <summary>Copies the bytes of a token already read, from <paramref name="start"/>.</summary>
+    public void Copy(long start, Span<byte> destination)
+    {
+        for (int i = 0; i < destination.Length; i++)
+        {
+            destination[i] = (byte)ByteAt(start + i);
+        }
+    }
+
     public Token NextToken()
     {
         SkipWhiteAndComments();

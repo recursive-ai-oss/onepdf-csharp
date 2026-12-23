@@ -14,8 +14,8 @@ internal sealed class ObjectParser
         public PdfDictionary? Dict;
         public string? Key;
 
-        // The undecrypted bytes of a /Contents string, kept in case the dictionary turns out to be a signature.
-        public byte[]? RawContents;
+        // The /Contents string as stored, kept in case the dictionary turns out to be a signature.
+        public PdfString? RawContents;
     }
 
     private readonly Lexer _lx;
@@ -27,6 +27,9 @@ internal sealed class ObjectParser
     private readonly int _generation;
     private Frame[] _stack = [];
 
+    // How objects were written is remembered only for documents that can save them again as an update, so reading costs nothing.
+    private readonly bool _keepSpelling;
+
     public ObjectParser(Lexer lexer, PdfResolver? resolver, PdfLimits limits, DiagnosticBag? diag, int objectNumber = -1, PdfDocument? decrypting = null, int generation = 0)
     {
         _decrypting = decrypting;
@@ -36,6 +39,7 @@ internal sealed class ObjectParser
         _maxDepth = limits.MaxNestingDepth;
         _diag = diag;
         _objNum = objectNumber;
+        _keepSpelling = resolver?.Doc.KeepsSpelling == true;
     }
 
     /// <summary>Rough bytes of managed memory the objects built so far take, for the cache budget.</summary>
@@ -99,17 +103,35 @@ internal sealed class ObjectParser
                     value = ReadIntegerOrReference(t);
                     break;
                 case TokenKind.Real:
-                    value = Count(new PdfReal(t.Real), 24);
+                    var real = Count(new PdfReal(t.Real), 24);
+                    if (_keepSpelling)
+                    {
+                        EstimatedBytes += SourceSpelling.Real(real, _lx, t.Start);
+                    }
+
+                    value = real;
                     break;
                 case TokenKind.String:
                     if (_decrypting is not null && depth > 0 && _stack[depth - 1].Dict is not null && _stack[depth - 1].Key == "Contents")
                     {
-                        _stack[depth - 1].RawContents = t.Bytes;
+                        var stored = new PdfString(t.Bytes!);
+                        if (_keepSpelling)
+                        {
+                            EstimatedBytes += SourceSpelling.String(stored, _lx, t.Start);
+                        }
+
+                        _stack[depth - 1].RawContents = stored;
                     }
 
                     if (_decrypting is null)
                     {
-                        value = Count(new PdfString(t.Bytes!), 32 + t.Bytes!.Length);
+                        var text = Count(new PdfString(t.Bytes!), 32 + t.Bytes!.Length);
+                        if (_keepSpelling)
+                        {
+                            EstimatedBytes += SourceSpelling.String(text, _lx, t.Start);
+                        }
+
+                        value = text;
                     }
                     else
                     {
@@ -122,12 +144,12 @@ internal sealed class ObjectParser
                     if (depth > 0 && _stack[depth - 1].Dict is not null && _stack[depth - 1].Key is null)
                     {
                         // A dictionary key: no object is needed for it.
-                        _stack[depth - 1].Key = t.Text;
+                        _stack[depth - 1].Key = Spelled(t);
                         EstimatedBytes += 16;
                         continue;
                     }
 
-                    value = Count(new PdfName(t.Text!), 32 + (2 * t.Text!.Length));
+                    value = Count(new PdfName(Spelled(t)), 32 + (2 * t.Text!.Length));
                     break;
                 case TokenKind.Keyword:
                     switch (t.Text)
@@ -198,7 +220,8 @@ internal sealed class ObjectParser
         if (f.RawContents is not null && d.GetRaw("Contents") is PdfString
             && (d.ContainsKey("ByteRange") || (d.GetRaw("Type") is PdfName { Value: "Sig" or "DocTimeStamp" })))
         {
-            d.Set("Contents", new PdfString(f.RawContents));
+            // Stored strings here are not ciphertext, so their spelling counts.
+            d.Set("Contents", f.RawContents);
         }
 
         return d;
@@ -248,12 +271,31 @@ internal sealed class ObjectParser
             f.Dict!.Set(f.Key, value);
             EstimatedBytes += 56;
         }
+        else if (_keepSpelling)
+        {
+            SourceSpelling.Null(f.Dict!, f.Key);
+            EstimatedBytes += 64;
+        }
 
         f.Key = null;
     }
 
+    private string Spelled(in Token name)
+    {
+        if (!_keepSpelling)
+        {
+            return name.Text!;
+        }
+
+        long memory = 0;
+        string result = SourceSpelling.Name(name.Text!, _lx, name.Start, ref memory);
+        EstimatedBytes += memory;
+        return result;
+    }
+
     private PdfObject ReadIntegerOrReference(Token t)
     {
+        long end = _lx.Position;
         if (t.Int >= 0 && t.Int <= int.MaxValue)
         {
             long save = _lx.Position;
@@ -271,7 +313,16 @@ internal sealed class ObjectParser
             _lx.Position = save;
         }
 
-        return Count(new PdfInteger(t.Int), 24);
+        PdfInteger integer = Count(new PdfInteger(t.Int), 24);
+        long after = _lx.Position;
+        if (_keepSpelling)
+        {
+            _lx.Position = end;
+            EstimatedBytes += SourceSpelling.Integer(integer, _lx, t.Start);
+            _lx.Position = after;
+        }
+
+        return integer;
     }
 
     private T Count<T>(T o, int bytes)

@@ -4,6 +4,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- Saving a document opened with `AllowEditing` no longer rewrites what it did not change. Numbers (`612.00`, `576.0`, `+5`), strings (hexadecimal or literal, escapes, line breaks), names (`/A#42`) and entries with the value `null` are written back as the file had them, so filling in a form, adding a signature or adding a time-stamp no longer makes an earlier signature fail its check only because something was written differently. Encrypted strings are encrypted again from their value. PDF/A and PDF/UA saves write everything in the normal form, as before.
+
+  Not covered: a comment inside an object is not written back when the object is rewritten, and an earlier signature can then be reported as not valid.
+
 ## [1.28.1] - 2026-12-23
 
 ### Security
