@@ -37,7 +37,8 @@ public sealed class PdfDictionary : PdfObject
 
     internal int RawCount => _n;
 
-    internal void SetLengthInternal(long length) => Set("Length", new PdfInteger(length));
+    internal void SetLengthInternal(long length, PdfObject? before = null) =>
+        Set("Length", before is PdfInteger same && same.Value == length ? same : new PdfInteger(length));
 
     /// <summary>Removes an entry without the checks of <see cref="RemoveEntry"/> (for dictionaries the writer builds itself).</summary>
     internal void Remove(string key)
@@ -88,6 +89,7 @@ public sealed class PdfDictionary : PdfObject
         }
 
         value = EditSupport.Prepare(value, _resolver, OwnerPlusOne - 1);
+        SourceSpelling.RemoveNull(this, key);
         Set(key, value);
         EditSupport.MarkDirty(_resolver, OwnerPlusOne - 1);
     }
@@ -97,9 +99,16 @@ public sealed class PdfDictionary : PdfObject
     {
         ArgumentNullException.ThrowIfNull(key);
         EditSupport.EnsureEditable(_resolver);
+        // A "null" entry the file had for this key goes too. The object model treats the key as absent, so the result stays false.
+        bool hadNull = SourceSpelling.RemoveNull(this, key);
         int at = IndexOfKey(key);
         if (at < 0)
         {
+            if (hadNull)
+            {
+                EditSupport.MarkDirty(_resolver, OwnerPlusOne - 1);
+            }
+
             return false;
         }
 

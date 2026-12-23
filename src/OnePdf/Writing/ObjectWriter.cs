@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using OnePdf.Internal;
 using OnePdf.Security;
 
 namespace OnePdf.Writing;
@@ -19,7 +20,8 @@ internal sealed class IdentityMapper : IReferenceMapper
 }
 
 /// <summary>
-/// Serializes objects in the PDF syntax of ISO 32000-2 7.3. Nesting is walked with an explicit stack, so the depth of a
+/// Serializes objects in the PDF syntax of ISO 32000-2 7.3. Numbers, strings, names and null entries read from a
+/// file are written as the file wrote them (see <see cref="SourceSpelling"/>). Nesting is walked with an explicit stack, so the depth of a
 /// hostile or generated object costs no call stack; a depth beyond <see cref="PdfLimits.MaxNestingDepth"/> is refused.
 /// </summary>
 internal sealed class ObjectWriter
@@ -29,11 +31,16 @@ internal sealed class ObjectWriter
     private readonly PdfSaveOptions _options;
     private readonly List<(PdfObject Node, int Index)> _stack = [];
 
+    // PDF/A and PDF/UA saves write everything in the normal form: they rewrite the whole file, and their validators are strict about
+    // how things are written (an integer entry as an integer, hex strings with whole bytes).
+    private readonly bool _keepSpelling;
+
     public ObjectWriter(PdfDocument doc, IReferenceMapper map, PdfSaveOptions options)
     {
         _doc = doc;
         _map = map;
         _options = options;
+        _keepSpelling = options.PdfA is null && options.PdfUA is null;
     }
 
     /// <summary>
@@ -55,7 +62,8 @@ internal sealed class ObjectWriter
                 data = enc.EncryptStream(data.Span, number, generation, type == "Metadata", type == "EmbeddedFile").Data;
             }
 
-            p.Dictionary.SetLengthInternal(data.Length);
+            // A length that stays the same stays written as it was.
+            p.Dictionary.SetLengthInternal(data.Length, stream.Dictionary.GetRaw("Length"));
             WriteValue(sink, p.Dictionary, enc, number, generation);
             sink.Ascii("\nstream\n");
             sink.Write(data.Span);
@@ -83,6 +91,18 @@ internal sealed class ObjectWriter
             {
                 if (i >= d.RawCount)
                 {
+                    if (_keepSpelling && SourceSpelling.NullKeys(d) is { } nulls)
+                    {
+                        foreach (string name in nulls)
+                        {
+                            if (!d.ContainsKey(name))
+                            {
+                                WriteName(sink, name);
+                                sink.Ascii(" null");
+                            }
+                        }
+                    }
+
                     sink.Ascii(">>");
                     _stack.RemoveAt(top);
                     continue;
@@ -136,12 +156,20 @@ internal sealed class ObjectWriter
 
             case PdfInteger i:
                 sink.Byte((byte)' ');
-                sink.Long(i.Value);
+                if (!_keepSpelling || !SourceSpelling.TryWriteNumber(sink, i))
+                {
+                    sink.Long(i.Value);
+                }
+
                 break;
 
             case PdfReal r:
                 sink.Byte((byte)' ');
-                sink.Ascii(FormatReal(r.Value));
+                if (!_keepSpelling || !SourceSpelling.TryWriteNumber(sink, r))
+                {
+                    sink.Ascii(FormatReal(r.Value));
+                }
+
                 break;
 
             case PdfBoolean b:
@@ -153,7 +181,12 @@ internal sealed class ObjectWriter
                 break;
 
             case PdfString s:
-                WriteString(sink, s.Bytes.Span, enc, number, generation);
+                // An encrypted string is written anew from its value: the bytes in the file were ciphertext.
+                if (enc is not null || !_keepSpelling || !SourceSpelling.TryWriteString(sink, s))
+                {
+                    WriteString(sink, s.Bytes.Span, enc, number, generation);
+                }
+
                 break;
 
             case PdfReference rf:
@@ -190,8 +223,13 @@ internal sealed class ObjectWriter
         return s == "-0" ? "0" : s;
     }
 
-    private static void WriteName(ByteSink sink, string name)
+    private void WriteName(ByteSink sink, string name)
     {
+        if (_keepSpelling && SourceSpelling.TryWriteName(sink, name))
+        {
+            return;
+        }
+
         sink.Byte((byte)'/');
         // Most names are short ASCII; encode them in a stack buffer instead of allocating an array per name.
         Span<byte> buffer = stackalloc byte[128];
@@ -290,6 +328,7 @@ internal sealed class ObjectWriter
             dict.Set(key, src.ValueAt(i));
         }
 
+        SourceSpelling.CopyNulls(src, dict);
         if (dropCrypt)
         {
             RestWithoutFirst(src.Get("Filter"), "Filter", dict);

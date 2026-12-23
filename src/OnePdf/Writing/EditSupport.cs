@@ -73,7 +73,11 @@ internal static class EditSupport
         {
             if (seen is null || seen.Add(node))
             {
-                node.OwnerPlusOne = owner + 1;
+                if (node is not (PdfInteger or PdfReal or PdfString))
+                {
+                    node.OwnerPlusOne = owner + 1;
+                }
+
                 switch (node)
                 {
                     case PdfStream s:

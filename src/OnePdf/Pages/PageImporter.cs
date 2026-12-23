@@ -348,11 +348,11 @@ internal sealed partial class PageImporter
     /// <summary>A new object with the same value: an object that was indirect in the source must not carry that identity into the target.</summary>
     private static PdfObject Simple(PdfObject v) => v switch
     {
-        PdfInteger i => new PdfInteger(i.Value),
-        PdfReal r => new PdfReal(r.Value),
+        PdfInteger i => SourceSpelling.Copy(i, new PdfInteger(i.Value)),
+        PdfReal r => SourceSpelling.Copy(r, new PdfReal(r.Value)),
         PdfBoolean b => new PdfBoolean(b.Value),
         PdfName n => new PdfName(n.Value),
-        PdfString s => new PdfString(s.Bytes.ToArray()),
+        PdfString s => SourceSpelling.Copy(s, new PdfString(s.Bytes.ToArray())),
         _ => PdfNull.Instance,
     };
 

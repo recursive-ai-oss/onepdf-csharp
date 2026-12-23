@@ -55,6 +55,7 @@ public abstract class PdfObject
 
     // The number of the indirect object this object is stored inside, plus one (zero: none, or not tracked). Only filled in
     // for documents opened for editing, where a change to a nested object must mark its owner for saving.
+    // Numbers and strings never change, so they have no owner to mark: in those this holds the SourceSpelling code instead.
     internal int OwnerPlusOne;
 
     internal static PdfObject? Unwrap(PdfObject? o, PdfResolver? resolver)
