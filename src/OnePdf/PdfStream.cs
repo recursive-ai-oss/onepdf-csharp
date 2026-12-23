@@ -134,6 +134,7 @@ public sealed class PdfStream : PdfObject
             throw new PdfLimitException($"A stream stores more than {doc.Limits.MaxDecodedStreamBytes} bytes.") { ObjectNumber = Reference?.Number ?? -1 };
         }
 
+        WorkMeter.Charge(r.Length);
         return doc.ReadRange(r.Start, (int)r.Length);
     }
 
@@ -204,7 +205,7 @@ public sealed class PdfStream : PdfObject
     }
 
     /// <summary>Runs the filter chain over already decrypted stored bytes; no diagnostics, no exceptions for damage or limits (they are in the result).</summary>
-    private FilterResult DecodeStored(ReadOnlyMemory<byte> raw, IReadOnlyList<string> filters, long expectedSize, CancellationToken ct)
+    private FilterResult DecodeStored(ReadOnlyMemory<byte> raw, IReadOnlyList<string> filters, long expectedSize, CancellationToken ct, long maxBytes = long.MaxValue)
     {
         PdfDocument doc = _resolver.Doc;
         if (filters.Count == 0)
@@ -215,7 +216,7 @@ public sealed class PdfStream : PdfObject
         FilterParameters?[] parameters = FilterParametersReader.ForChain(Dictionary.Get("DecodeParms"), filters);
 
         PdfLimits lim = doc.Limits;
-        var limits = new DecodeLimits(Math.Min(lim.MaxDecodedStreamBytes, Array.MaxLength), lim.MaxExpansionRatio, lim.ExpansionCheckThreshold, DiscardOnLimit: true, MaxFilters: lim.MaxFilterChainLength);
+        var limits = new DecodeLimits(Math.Min(Math.Min(lim.MaxDecodedStreamBytes, Array.MaxLength), maxBytes), lim.MaxExpansionRatio, lim.ExpansionCheckThreshold, DiscardOnLimit: true, MaxFilters: lim.MaxFilterChainLength);
         if (filters.Contains("Crypt"))
         {
             // The Crypt filter only names the decryption that was just applied; it is not part of the decode chain.
@@ -239,7 +240,49 @@ public sealed class PdfStream : PdfObject
             parameters = [.. keptParams];
         }
 
-        return StreamFilters.DecodeChain(filters, parameters, raw, limits, expectedSize, ct);
+        FilterResult result = StreamFilters.DecodeChain(filters, parameters, raw, limits, expectedSize, ct);
+
+        // Where a limit stopped the decoding, the work up to it was done all the same.
+        WorkMeter.Charge((result.Issues & FilterIssues.LimitExceeded) != 0 ? limits.MaxDecodedBytes : result.Data.Length);
+        return result;
+    }
+
+    /// <summary>
+    /// The decoded data when it is sound and no longer than <paramref name="maxBytes"/>, else null; decoding stops at that length.
+    /// External streams are not read.
+    /// </summary>
+    internal ReadOnlyMemory<byte>? DecodeAtMost(long maxBytes, CancellationToken ct)
+    {
+        if (IsExternal)
+        {
+            return null;
+        }
+
+        IReadOnlyList<string> filters = FilterNames;
+        ReadOnlyMemory<byte> stored;
+        DecryptIssues issues;
+        try
+        {
+            stored = GetStoredBytes(filters, out issues);
+        }
+        catch (PdfException e) when (e is not PdfSourceChangedException)
+        {
+            return null;
+        }
+
+        if (issues != DecryptIssues.None)
+        {
+            return null;
+        }
+
+        FilterResult r = DecodeStored(stored, filters, 0, ct, maxBytes);
+        const FilterIssues Lossy = FilterIssues.Truncated | FilterIssues.DataError | FilterIssues.LimitExceeded | FilterIssues.BadParameters | FilterIssues.UnsupportedFilter;
+        if ((r.Issues & Lossy) != 0 || r.Data.Length > maxBytes)
+        {
+            return null;
+        }
+
+        return r.Data;
     }
 
     /// <summary>

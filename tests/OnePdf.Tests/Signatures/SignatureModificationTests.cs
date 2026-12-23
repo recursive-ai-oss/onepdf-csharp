@@ -32,7 +32,8 @@ public class SignatureModificationTests
         return v;
     }
 
-    private static byte[] FillName(byte[] file) => Edit(file, d => d.Form!.FindField("Name")!.SetValue("Alice"));
+    // "Other" is empty when signed: filling it is form filling, while changing the value of "Name" would be a change to what was signed.
+    private static byte[] FillName(byte[] file) => Edit(file, d => d.Form!.FindField("Other")!.SetValue("Alice"));
 
     private static byte[] ChangeContent(byte[] file) => Edit(file, d =>
     {
@@ -66,7 +67,7 @@ public class SignatureModificationTests
         Assert.True(v.Coverage == PdfSignatureCoverage.EarlierRevisionAllowedChanges, Dump(v));
         Assert.NotEmpty(v.Changes);
         Assert.All(v.Changes, static c => Assert.True(c.Allowed, c.Description));
-        Assert.Contains(v.Changes, static c => c.Category == PdfChangeCategory.FormFieldValue && c.ObjectNumber == 8);
+        Assert.Contains(v.Changes, static c => c.Category == PdfChangeCategory.FormFieldValue && c.ObjectNumber == 9);
         Assert.True(v.IsValid);
     }
 
@@ -94,9 +95,12 @@ public class SignatureModificationTests
     public void AnnotationIsAllowedAtLevel3AndNotAtLevel2()
     {
         PdfSignatureVerification three = First(AddAnnotation(Certified(3)));
-        Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, three.Coverage);
-        Assert.Contains(three.Changes, static c => c.Category == PdfChangeCategory.Annotation && c.Allowed);
-        Assert.All(three.Changes, static c => Assert.True(c.Allowed, c.Description));
+        // The level permits the annotation; it shows on the page and is not simple text markup, so it is reported as not checked.
+        Assert.True(three.HasOnlyUncheckedVisibleContent, Dump(three));
+        PdfSignatureVerification accepted = SignedPdf.VerifyOne(AddAnnotation(Certified(3)),
+            new PdfSignatureVerifyOptions { TrustAnchors = [Pki.RootAnchor], AllowUncheckedVisibleContent = true });
+        Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, accepted.Coverage);
+        Assert.Contains(accepted.Changes, static c => c.Category == PdfChangeCategory.Annotation && c.Allowed);
 
         PdfSignatureVerification two = First(AddAnnotation(Certified(2)));
         Assert.Equal(PdfSignatureCoverage.EarlierRevisionDisallowedChanges, two.Coverage);
@@ -135,7 +139,7 @@ public class SignatureModificationTests
             Assert.Equal(["Name"], l.Fields);
         }
 
-        PdfSignatureVerification locked = First(FillName(file));
+        PdfSignatureVerification locked = First(Edit(file, d => d.Form!.FindField("Name")!.SetValue("Alice")));
         Assert.Equal(PdfSignatureCoverage.EarlierRevisionDisallowedChanges, locked.Coverage);
         Assert.Contains(locked.Changes, static c => !c.Allowed && c.Description.Contains("locked", StringComparison.Ordinal));
 
@@ -148,7 +152,7 @@ public class SignatureModificationTests
     {
         string sigEntries = "/Reference [ << /Type /SigRef /TransformMethod /FieldMDP /TransformParams << /Type /TransformParams /Action /Exclude /Fields [(Other)] /V /1.2 >> >> ]";
         byte[] file = SignedPdf.SignWith(SignedPdf.BaseFile(new SignedPdf.Options { ExtraSigEntries = sigEntries }, out _), Pki.RsaSigner, new CmsSpec());
-        PdfSignatureVerification nameChange = First(FillName(file));
+        PdfSignatureVerification nameChange = First(Edit(file, d => d.Form!.FindField("Name")!.SetValue("Alice")));
         Assert.Equal(PdfSignatureCoverage.EarlierRevisionDisallowedChanges, nameChange.Coverage);
         PdfSignatureVerification otherChange = First(Edit(file, d => d.Form!.FindField("Other")!.SetValue("fine")));
         Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, otherChange.Coverage);
@@ -191,5 +195,19 @@ public class SignatureModificationTests
         PdfSignatureVerification v = SignedPdf.VerifyOne(file, new PdfSignatureVerifyOptions { TrustAnchors = [Pki.RootAnchor], AnalyzeModifications = false });
         Assert.Empty(v.Changes);
         Assert.True(v.HasLaterRevisions);
+        Assert.Equal(PdfSignatureCoverage.Unknown, v.Coverage);
+        Assert.False(v.IsValid);
+        Assert.Equal(PdfCheckStatus.Valid, v.Integrity);
+        Assert.Contains(v.Warnings, static w => w.Contains("were not checked", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnchangedFileKeepsItsResultWithAnalysisOnOrOff(bool analyze)
+    {
+        PdfSignatureVerification v = SignedPdf.VerifyOne(Certified(2), new PdfSignatureVerifyOptions { TrustAnchors = [Pki.RootAnchor], AnalyzeModifications = analyze });
+        Assert.Equal(PdfSignatureCoverage.WholeDocument, v.Coverage);
+        Assert.True(v.IsValid, string.Join("; ", v.Warnings));
     }
 }

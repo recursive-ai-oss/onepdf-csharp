@@ -228,6 +228,7 @@ public sealed partial class PdfDocument
             }
         }
 
+        WorkMeter.Charge(lx.Position - position);
         if (obj is not PdfNull)
         {
             obj.Reference = new PdfReference(num, gen);
@@ -239,10 +240,11 @@ public sealed partial class PdfDocument
 
     private (object, long) LoadCompressed(int streamNumber, int index, int number, int view, PdfResolver resolver)
     {
-        var d = (ObjStmData)Cache.GetOrLoad(ObjectKeys.ObjStm(view, streamNumber), (this, streamNumber, view), static s => s.Item1.LoadObjectStream(s.streamNumber, s.view));
+        var d = (ObjStmData)Cache.GetOrLoad(ObjectKeys.ObjStm(view, streamNumber), (this, streamNumber, view), static s => s.Item1.LoadObjectStream(s.streamNumber, s.view), keepLarge: true);
         int i = index;
         if ((uint)i >= (uint)d.Numbers.Length || d.Numbers[i] != number)
         {
+            WorkMeter.Charge(sizeof(int) * (long)d.Numbers.Length);
             i = Array.IndexOf(d.Numbers, number);
             if (i < 0)
             {
@@ -264,6 +266,7 @@ public sealed partial class PdfDocument
         using var lx = new Lexer(src, at);
         var parser = new ObjectParser(lx, resolver, Limits, _diag, number);
         PdfObject? obj = parser.ReadObject(out _);
+        WorkMeter.Charge(lx.Position - at);
         if (obj is null or PdfNull)
         {
             return (PdfNull.Instance, 16);
@@ -287,6 +290,7 @@ public sealed partial class PdfDocument
         long n = s.Dictionary.GetInt("N", -1);
         long first = s.Dictionary.GetInt("First", -1);
         ReadOnlyMemory<byte> data = s.DecodeCore(CancellationToken.None);
+        WorkMeter.Charge(data.Length); // The header is read from it.
         bool nOk = n >= 0 && n <= Limits.MaxObjects && n <= data.Length / 2;
         bool firstOk = first >= 0 && first <= data.Length;
         long max = nOk ? n : Math.Min(data.Length / 2, Limits.MaxObjects);

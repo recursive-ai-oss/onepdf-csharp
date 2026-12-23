@@ -263,31 +263,40 @@ public class MarkupAnnotationTests
     });
 
     [Theory]
-    // No certification: an approval signature tolerates appended text markup (docs/signatures.md).
+    // Markup over signed text could not be checked; only the option accepts it, and only where the level lets annotations in
+    // (docs/markup-annotations.md).
     [InlineData(0, true)]
     [InlineData(3, true)]
     [InlineData(2, false)]
     [InlineData(1, false)]
-    public void IncrementalMarkupKeepsEarlierSignaturesValidWhereAllowed(int level, bool valid)
+    public void IncrementalMarkupMakesEarlierSignaturesNotValidUnlessTheOptionAcceptsIt(int level, bool acceptable)
     {
         byte[] signed = SignedAt(level == 0 ? null : level);
         byte[] edited = Annotate(signed, true, Enum.GetValues<PdfMarkupKind>());
         Assert.True(edited.AsSpan(0, signed.Length).SequenceEqual(signed));
         using PdfDocument check = PdfDocument.Open(edited);
-        PdfSignatureReport report = check.VerifySignatures(Trust);
-        PdfSignatureVerification v = Assert.Single(report.Signatures);
-        string why = string.Join(" | ", v.Changes.Select(static c => $"{c.Category} {c.Allowed} {c.Description}"));
-        Assert.Equal(PdfCheckStatus.Valid, v.Integrity);
-        Assert.True(valid == v.IsValid, why);
-        if (valid)
+        foreach (bool option in new[] { false, true })
         {
-            Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, v.Coverage);
-            Assert.All(v.Changes, c => Assert.True(c.Allowed, why));
-        }
-        else
-        {
-            Assert.Equal(PdfSignatureCoverage.EarlierRevisionDisallowedChanges, v.Coverage);
-            Assert.Contains(v.Changes, static c => !c.Allowed && c.Category == PdfChangeCategory.Annotation);
+            PdfSignatureReport report = check.VerifySignatures(new PdfSignatureVerifyOptions
+            {
+                TrustAnchors = Trust.TrustAnchors,
+                AllowUncheckedVisibleContent = option,
+            });
+            PdfSignatureVerification v = Assert.Single(report.Signatures);
+            string why = string.Join(" | ", v.Changes.Select(static c => $"{c.Category} {c.Allowed} {c.Description}"));
+            Assert.Equal(PdfCheckStatus.Valid, v.Integrity);
+            Assert.True((acceptable && option) == v.IsValid, why);
+            Assert.Equal(acceptable && !option, v.HasOnlyUncheckedVisibleContent);
+            if (v.IsValid)
+            {
+                Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, v.Coverage);
+                Assert.All(v.Changes, c => Assert.True(c.Allowed, why));
+            }
+            else
+            {
+                Assert.Equal(PdfSignatureCoverage.EarlierRevisionDisallowedChanges, v.Coverage);
+                Assert.Contains(v.Changes, static c => !c.Allowed && c.Category == PdfChangeCategory.Annotation);
+            }
         }
     }
 

@@ -46,6 +46,7 @@
     <Compile Include="../../fuzz/OnePdf.Fuzz/FontEmbedTarget.cs" Link="Fonts/FontEmbedTarget.cs" />
     <Compile Include="../../fuzz/OnePdf.Fuzz/ExtractionTarget.cs" Link="Extraction/ExtractionTarget.cs" />
     <Compile Include="../../fuzz/OnePdf.Fuzz/SignatureTarget.cs" Link="Signatures/SignatureTarget.cs" />
+    <Compile Include="../../fuzz/OnePdf.Fuzz/SignatureTarget.Updates.cs" Link="Signatures/SignatureTarget.Updates.cs" />
   </ItemGroup>
 
   <ItemGroup>

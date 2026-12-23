@@ -10,9 +10,11 @@ namespace OnePdf.Fuzz;
 /// Signature target. A first byte picks the mode. Even (bit 1 clear): the rest is a CMS blob; it is parsed on its own and also placed in the
 /// <c>/Contents</c> of a correctly ranged signed file, so certificate parsing, signature checks, chain building and
 /// the time-stamp path see it. Odd: the rest is a whole PDF and every signature in it is verified, with change analysis.
-/// Bit 1 set with bit 0 clear: the rest is a time-stamp response checked against a fixed imprint and nonce. Only the library's typed exceptions may escape.
+/// Bit 1 set with bit 0 clear: the rest is a time-stamp response checked against a fixed imprint and nonce. Bit 2 set: see the other
+/// part of this class, where an accepted result for a forbidden change also counts as a failure. Only the library's typed exceptions may
+/// escape.
 /// </summary>
-internal static class SignatureTarget
+internal static partial class SignatureTarget
 {
     private static readonly Lazy<(byte[] File, int HoleStart)> Template = new(Build);
 
@@ -33,7 +35,11 @@ internal static class SignatureTarget
         byte[] rest = data[1..].ToArray();
         try
         {
-            if ((data[0] & 3) == 2)
+            if ((data[0] & 4) != 0)
+            {
+                Updates(data[0], rest);
+            }
+            else if ((data[0] & 3) == 2)
             {
                 // A time-stamp authority's answer, as the signing code receives it from its callback.
                 _ = Rfc3161.TryExtractToken(rest, System.Security.Cryptography.HashAlgorithmName.SHA256, FixedImprint, FixedNonce, out _, out _);
@@ -90,6 +96,11 @@ internal static class SignatureTarget
     public static IEnumerable<byte[]> Seeds()
     {
         (byte[] file, int hole) = Template.Value;
+        foreach (byte[] seed in UpdateSeeds())
+        {
+            yield return seed;
+        }
+
         yield return [1, .. file];
         byte[] token = CmsKit.Timestamp(FixedImprint, System.Security.Cryptography.HashAlgorithmName.SHA256, DateTimeOffset.UtcNow, null, FixedNonce);
         yield return [2, .. Der.Seq(Der.Seq(Der.Int(0)), token)];

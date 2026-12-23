@@ -2,9 +2,6 @@
 
 [Website](https://recursiveai.org/onepdf/) · [Docs](https://recursiveai.org/onepdf/docs/) · [Cookbook](https://recursiveai.org/onepdf/cookbook/)
 
-> [!WARNING]
-> **Don't rely on `IsValid` for PDFs you receive.** In versions 1.4.0 to 1.28.0, it can be true for a PDF that was changed after it was signed. Until a fixed version is out, check PDFs from other people with another tool. Signing PDFs is not affected.
-
 **A pure-managed .NET PDF library that reads, repairs, edits, signs and creates PDFs, and extracts text in reading
 order.** Pure C# with no dependency beyond .NET itself, permissively licensed, and faster than PdfPig with less memory on every row of its
 published benchmark. Untrusted files are read through safe, bounds-checked code with size limits on by default.

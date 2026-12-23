@@ -29,17 +29,55 @@ namespace OnePdf.Internal;
 /// <item>Everything else (page content, resources, the page tree, the catalog, deleted objects) is a disallowed change.</item>
 /// </list>
 /// New objects take the category of the changed object that refers to them.
+/// <para>Those rules sort the changed objects. <see cref="SignedContentComparer"/> then compares what the signed and the current
+/// document resolve to, and whatever either refuses is refused. When any part of this cannot be completed, the result is
+/// "not allowed" and says so.</para>
 /// </summary>
 internal static class ModificationAnalyzer
 {
     private const int MaxChangedObjects = 1 << 20;
     private const int MaxCompareNodes = 1 << 18;
+    private const int MaxReferences = 16;
+    private const int MaxFieldDepth = 32;
+    private const int MaxTimestampChecks = 64;
+    private const string UnreadablePrefix = "unreadable ";
+    private const string InfoReason = "document information";
+    private const string ApprovalMarkup = " (allowed after an approval signature)";
+    private const string TooDeepField = "\0too deep";
+    private const string ListsTooLong = "the annotation and field lists are too long to compare";
 
-    private static readonly HashSet<string> FillKeys = ["V", "AP", "AS", "I"];
-    private static readonly HashSet<string> AnnotKeys = ["Rect", "F", "C", "Border", "BS", "Contents", "NM", "M", "CA", "MK", "DA", "Q", "BE", "RC", "IC", "L", "LE", "QuadPoints", "Popup", "State", "StateModel", "Vertices", "InkList", "RD", "Subj", "T", "CreationDate", "IRT", "RT", "Name", "Open", "Popup"];
+    internal static readonly HashSet<string> FillKeys = ["V", "AP", "AS", "I"];
+    internal static readonly HashSet<string> AnnotKeys = ["Rect", "F", "C", "Border", "BS", "Contents", "NM", "M", "CA", "MK", "DA", "Q", "BE", "RC", "IC", "L", "LE", "QuadPoints", "Popup", "State", "StateModel", "Vertices", "InkList", "RD", "Subj", "T", "CreationDate", "IRT", "RT", "Name", "Open", "Popup"];
     private static readonly HashSet<string> AcroFormKeys = ["Fields", "SigFlags", "DA", "DR", "NeedAppearances", "Q"];
 
-    public static void Analyze(PdfSignature sig, PdfSignatureVerification v, List<string> warnings, CancellationToken ct)
+    // What one signature's check may load and decode: a floor, or so many times the file when that is more. Ordinary signed
+    // files stay far below it.
+    private const long MinWorkBudget = 1L << 30;
+    private const int WorkPerFileByte = 32;
+
+    public static void Analyze(PdfSignature sig, PdfSignatureVerification v, List<string> warnings, PdfSignatureVerifyOptions options, SignatureChecks checks, CancellationToken ct)
+    {
+        v.WorkBudget = options.WorkBudget ?? Math.Max(MinWorkBudget, WorkPerFileByte * sig.Document.FileLength);
+        using var meter = new WorkMeter(v.WorkBudget, ct);
+        try
+        {
+            Compare(sig, v, warnings, options, checks, ct);
+        }
+        catch (WorkBudgetException)
+        {
+        }
+
+        v.WorkUsed = meter.Used;
+        if (meter.Exhausted)
+        {
+            v.Changes = [];
+            v.HasOnlyUncheckedVisibleContent = false;
+            v.Coverage = PdfSignatureCoverage.Unknown;
+            Warn(warnings, ["the check reached its limit for loading and decoding objects"]);
+        }
+    }
+
+    private static void Compare(PdfSignature sig, PdfSignatureVerification v, List<string> warnings, PdfSignatureVerifyOptions options, SignatureChecks checks, CancellationToken ct)
     {
         PdfDocument doc = sig.Document;
         if (v.ByteRange != PdfByteRangeStatus.Valid)
@@ -57,9 +95,36 @@ internal static class ModificationAnalyzer
         long fileLength = doc.FileLength;
         long signedEnd = sig.Range.SecondStart + sig.Range.SecondLength;
         bool unsignedTail = signedEnd < fileLength && revs[last].EndOffset < fileLength && HasNonWhitespace(doc, revs[last].EndOffset, fileLength, ct);
+        // Readers differ over damaged or unusual structure, so what follows the signed bytes must be accounted for completely.
+        var gaveUp = new List<string>();
+        using PdfDocument? prefix = signedEnd < fileLength ? OpenSigned(doc, signedEnd, gaveUp) : null;
+        var respelled = new SortedSet<int>();
+        if (prefix is not null)
+        {
+            try
+            {
+                if (AppendedBytesCheck.Check(doc, prefix, signedEnd, respelled, ct) is { } why)
+                {
+                    gaveUp.Add("what follows the signed bytes can be read in more than one way (" + why + ")");
+                }
+            }
+            catch (PdfException e) when (e is not PdfSourceChangedException)
+            {
+                gaveUp.Add(e.Message);
+            }
+        }
+
+        // Readers that drop the cross-reference tables collect objects themselves and may take another definition than they list.
+        // Padding alone (white space and NUL bytes, held to its own limit above) does not make them do that.
+        if (signedEnd < fileLength && HasNonWhitespace(doc, signedEnd, fileLength, ct) && doc.FindLeftoverVersion(ct) is { } leftover)
+        {
+            gaveUp.Add("a viewer that rebuilds the file could show another version of an object (" + leftover + ")");
+        }
+
         if (r >= last && !unsignedTail)
         {
-            v.Coverage = PdfSignatureCoverage.WholeDocument;
+            Warn(warnings, gaveUp);
+            v.Coverage = gaveUp.Count > 0 ? PdfSignatureCoverage.Unknown : PdfSignatureCoverage.WholeDocument;
             return;
         }
 
@@ -80,14 +145,17 @@ internal static class ModificationAnalyzer
         int effective = level ?? 2;
         PdfRevision signed = revs[r];
         PdfRevision newest = revs[last];
+        var changes = new List<PdfSignatureChange>();
         var numbers = new SortedSet<int>();
-        for (int k = r + 1; k <= last; k++)
+        bool cut = false;
+        for (int k = r + 1; k <= last && !cut; k++)
         {
             foreach (int n in revs[k].ChangedObjectNumbers)
             {
-                if (numbers.Count >= MaxChangedObjects)
+                if (numbers.Count >= MaxChangedObjects && !numbers.Contains(n))
                 {
-                    warnings.Add("Too many objects changed after signing; the analysis was cut short.");
+                    gaveUp.Add("too many objects changed after signing");
+                    cut = true;
                     break;
                 }
 
@@ -95,8 +163,7 @@ internal static class ModificationAnalyzer
             }
         }
 
-        var ctx = new Context(doc, signed, newest, effective, approvalOnly, locks, revs, r + 1, last);
-        var changes = new List<PdfSignatureChange>();
+        var ctx = new Context(doc, signed, newest, effective, approvalOnly, locks, revs, r + 1, last, checks, ct);
         if (unsignedTail)
         {
             // Bytes after the last %%EOF belong to no revision. A reader that rebuilds the cross-reference table by scanning (as
@@ -112,6 +179,7 @@ internal static class ModificationAnalyzer
                 changes.Add(new PdfSignatureChange(moved.Number, PdfChangeCategory.Other, false, "a later trailer points at a different catalog"));
             }
         }
+        var refusedAdditions = new HashSet<int>();
         var fresh = new List<(int Number, PdfObject Value)>();
         var rootCategory = new Dictionary<int, (PdfChangeCategory Cat, bool Allowed, string Why)>();
         foreach (int n in numbers)
@@ -132,22 +200,227 @@ internal static class ModificationAnalyzer
 
             if (after is not null && DeepEqual(before, after))
             {
+                // Two failed reads look alike but say nothing about the object.
+                if (IsUnreadable(before))
+                {
+                    changes.Add(new PdfSignatureChange(n, PdfChangeCategory.Other, false, "the object could not be read"));
+                }
+
                 continue;
             }
 
             ctx.Current = n;
             Verdict verdict = after is null ? ctx.Deleted(n, before) : ctx.Classify(n, before, after);
-            changes.Add(new PdfSignatureChange(n, verdict.Category, verdict.Allowed, verdict.Description));
+            changes.Add(new PdfSignatureChange(n, verdict.Category, verdict.Allowed, verdict.Description) { IsUncheckedVisibleContent = verdict.Unchecked });
             if (after is not null)
             {
-                rootCategory[n] = (verdict.Category, verdict.Allowed, verdict.Description);
+                rootCategory[n] = (verdict.Category, verdict.Allowed || verdict.Unchecked, verdict.Description);
             }
         }
 
         ClassifyNewObjects(ctx, fresh, rootCategory, changes, newest, ct);
+        if (prefix is not null)
+        {
+            CompareWithSigned(doc, prefix, level, approvalOnly, locks, revs, r, changes, gaveUp, options, checks, refusedAdditions, ct);
+        }
+
+        if (ctx.GaveUp)
+        {
+            gaveUp.Add(ListsTooLong);
+        }
+
+        RefuseRespelled(doc, signed, respelled, changes);
+        RefuseWithTheirEntries(signed, newest, refusedAdditions, changes, ct);
         changes.Sort(static (a, b) => a.ObjectNumber.CompareTo(b.ObjectNumber));
+        if (options.AllowUncheckedVisibleContent)
+        {
+            for (int i = 0; i < changes.Count; i++)
+            {
+                if (changes[i].IsUncheckedVisibleContent)
+                {
+                    changes[i] = changes[i] with { Allowed = true };
+                }
+            }
+        }
+
         v.Changes = changes;
-        v.Coverage = changes.Exists(static c => !c.Allowed) ? PdfSignatureCoverage.EarlierRevisionDisallowedChanges : PdfSignatureCoverage.EarlierRevisionAllowedChanges;
+        v.HasOnlyUncheckedVisibleContent = gaveUp.Count == 0 && changes.Exists(static c => !c.Allowed)
+            && changes.TrueForAll(static c => c.Allowed || c.IsUncheckedVisibleContent);
+        Warn(warnings, gaveUp);
+
+        // A change that is refused says more than a part that could not be checked.
+        v.Coverage = changes.Exists(static c => !c.Allowed) ? PdfSignatureCoverage.EarlierRevisionDisallowedChanges
+            : gaveUp.Count > 0 ? PdfSignatureCoverage.Unknown
+            : PdfSignatureCoverage.EarlierRevisionAllowedChanges;
+    }
+
+    // Added objects are first judged by the shape of the change that brought them. Where an added annotation that is no widget,
+    // markup above all, could not be checked, its entry and those of the new objects it brings must not say that it is allowed.
+    private static void RefuseWithTheirEntries(PdfRevision signed, PdfRevision newest, HashSet<int> refused,
+        List<PdfSignatureChange> changes, CancellationToken ct)
+    {
+        var seen = new HashSet<int>();
+        var stack = new Stack<int>(refused.Where(n => newest.GetObject(n) is PdfDictionary d && d.GetName("Subtype") is { } subtype && subtype != "Widget"));
+        while (stack.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            int n = stack.Pop();
+            if (signed.GetObject(n) is null && seen.Add(n) && newest.GetObject(n) is { } added)
+            {
+                foreach (int target in References(added))
+                {
+                    stack.Push(target);
+                }
+            }
+        }
+
+        for (int i = 0; i < changes.Count; i++)
+        {
+            PdfSignatureChange c = changes[i];
+            if (c.Allowed && seen.Contains(c.ObjectNumber))
+            {
+                string description = c.Description.Replace(ApprovalMarkup, string.Empty, StringComparison.Ordinal) + "; it could not be checked";
+                changes[i] = c with { Allowed = false, IsUncheckedVisibleContent = true, Description = description };
+            }
+        }
+    }
+
+    // The document information may be rewritten in any way. Elsewhere another spelling is a change that nothing permits.
+    private static void RefuseRespelled(PdfDocument doc, PdfRevision signed, SortedSet<int> respelled, List<PdfSignatureChange> changes)
+    {
+        var index = new Dictionary<int, int>();
+        for (int i = 0; i < changes.Count; i++)
+        {
+            index.TryAdd(changes[i].ObjectNumber, i);
+        }
+
+        foreach (int n in respelled)
+        {
+            if ((doc.Trailer.GetRaw("Info") as PdfReference)?.Number != n || (signed.Trailer.GetRaw("Info") as PdfReference)?.Number != n)
+            {
+                Refuse(changes, index, n, PdfChangeCategory.Other, "the object was written differently where it says the same");
+            }
+        }
+    }
+
+    // Whatever stops part of the check from being done must not leave the signature looking good (IsValid).
+    private static void Warn(List<string> warnings, List<string> gaveUp)
+    {
+        foreach (string why in gaveUp)
+        {
+            warnings.Add("The changes after signing could not be checked completely: " + why + ".");
+        }
+    }
+
+    private static PdfDocument? OpenSigned(PdfDocument doc, long signedEnd, List<string> gaveUp)
+    {
+        try
+        {
+            return doc.OpenPrefix(signedEnd);
+        }
+        catch (PdfException e) when (e is not PdfSourceChangedException)
+        {
+            gaveUp.Add("the signed bytes cannot be read on their own (" + e.Message + ")");
+            return null;
+        }
+    }
+
+    // The second half of the analysis: the signed bytes are opened as a document of their own and compared with the current one.
+    private static void CompareWithSigned(PdfDocument doc, PdfDocument prefix, int? level, bool approvalOnly, List<PdfSignatureLock> locks,
+        IReadOnlyList<PdfRevision> revs, int r, List<PdfSignatureChange> changes, List<string> gaveUp, PdfSignatureVerifyOptions options, SignatureChecks checks, HashSet<int> refusedAdditions, CancellationToken ct)
+    {
+        int last = revs.Count - 1;
+        try
+        {
+            PdfRevision asSigned = prefix.Revisions[^1];
+
+            // The level and the locks as the signed bytes alone give them can only tighten what was read from the whole file.
+            var allLocks = new List<PdfSignatureLock>(locks);
+            if (DocMdpLevel(asSigned) is { } signedLevel)
+            {
+                level = Math.Min(level ?? 3, signedLevel);
+                approvalOnly = false;
+            }
+
+            foreach (PdfSignature other in prefix.GetSignatures())
+            {
+                if (other.FieldLock is { } l)
+                {
+                    allLocks.Add(l);
+                    if (l.Permission is { } lp)
+                    {
+                        level = Math.Min(level ?? 3, lp);
+                        approvalOnly = false;
+                    }
+                }
+            }
+
+            int effective = level ?? 2;
+            var judge = new Context(doc, asSigned, revs[last], effective, approvalOnly, allLocks, revs, r + 1, last, checks, ct);
+            IReadOnlyCollection<SignedDifference>? differences = SignedContentComparer.Compare(doc, prefix, revs[last], revs, options, checks, judge, effective, refusedAdditions, ct);
+            if (differences is null)
+            {
+                gaveUp.Add("the documents are too large to compare");
+                return;
+            }
+
+            if (judge.GaveUp)
+            {
+                gaveUp.Add(ListsTooLong);
+            }
+
+            var index = new Dictionary<int, int>();
+            for (int i = 0; i < changes.Count; i++)
+            {
+                index.TryAdd(changes[i].ObjectNumber, i);
+            }
+
+            foreach (SignedDifference d in differences)
+            {
+                Refuse(changes, index, d.ObjectNumber, d.Category, d.Description, d.Unchecked);
+            }
+
+            // Being named as document information (or reached from it) excuses only what the catalog does not also reach.
+            List<int> information = [.. changes.Where(static c => c.Allowed && c.Description.Contains(InfoReason, StringComparison.Ordinal)).Select(static c => c.ObjectNumber)];
+            if (information.Count > 0)
+            {
+                long budget = (1L << 23) + doc.FileLength;
+                HashSet<int>? before = SignedContentComparer.Reachable(asSigned, prefix.Trailer.GetRaw("Root"), budget, ct);
+                HashSet<int>? now = SignedContentComparer.Reachable(revs[last], doc.Trailer.GetRaw("Root"), budget, ct);
+                if (before is null || now is null)
+                {
+                    gaveUp.Add("the documents are too large to walk");
+                    return;
+                }
+
+                foreach (int n in information)
+                {
+                    if (before.Contains(n) || now.Contains(n))
+                    {
+                        Refuse(changes, index, n, PdfChangeCategory.Other, "an object the document uses was changed; also naming it as document information does not permit that");
+                    }
+                }
+            }
+        }
+        catch (PdfException e) when (e is not PdfSourceChangedException)
+        {
+            gaveUp.Add(e.Message);
+        }
+    }
+
+    private static void Refuse(List<PdfSignatureChange> changes, Dictionary<int, int> index, int number, PdfChangeCategory category, string why, bool unchecked_ = false)
+    {
+        var change = new PdfSignatureChange(number, category, false, why) { IsUncheckedVisibleContent = unchecked_ };
+        if (!index.TryGetValue(number, out int at))
+        {
+            index[number] = changes.Count;
+            changes.Add(change);
+        }
+        else if (changes[at].Allowed
+            || (changes[at].IsUncheckedVisibleContent && (!unchecked_ || category == PdfChangeCategory.NewSignature)))
+        {
+            changes[at] = change;
+        }
     }
 
     private static PdfObject? RootOf(IReadOnlyList<PdfRevision> revs, int from)
@@ -165,7 +438,7 @@ internal static class ModificationAnalyzer
 
     private static bool SameReference(PdfObject? a, PdfReference b) => a is PdfReference ra && ra.Number == b.Number && ra.Generation == b.Generation;
 
-    private static bool HasNonWhitespace(PdfDocument doc, long from, long to, CancellationToken ct)
+    internal static bool HasNonWhitespace(PdfDocument doc, long from, long to, CancellationToken ct)
     {
         const int chunk = 1 << 16;
         for (long pos = from; pos < to; pos += chunk)
@@ -192,9 +465,17 @@ internal static class ModificationAnalyzer
         catch (PdfFormatException e)
         {
             warnings.Add($"Object {n} could not be read in revision {rev.Index}: {e.Message}");
-            return new PdfName("unreadable " + n);
+            return new PdfName(UnreadablePrefix + n);
         }
     }
+
+    // /P and /Parent lead back up from annotations, fields and pages. Elsewhere they are names like any other, such as the
+    // name of a resource.
+    private static bool IsBackReference(PdfDictionary d, string key) =>
+        key is "Parent" or "P"
+        && (d.ContainsKey("Rect") || d.ContainsKey("FT") || d.ContainsKey("Kids") || d.GetRaw("Type") is PdfName { Value: "Page" or "Pages" });
+
+    private static bool IsUnreadable(PdfObject o) => o is PdfName name && name.Value.StartsWith(UnreadablePrefix, StringComparison.Ordinal);
 
     internal static int? DocMdpLevel(PdfRevision rev)
     {
@@ -203,7 +484,7 @@ internal static class ModificationAnalyzer
             return null;
         }
 
-        for (int i = 0; i < Math.Min(refs.Count, 16); i++)
+        for (int i = 0; i < Math.Min(refs.Count, MaxReferences); i++)
         {
             if (refs[i] is PdfDictionary t && t.GetName("TransformMethod") == "DocMDP")
             {
@@ -211,10 +492,10 @@ internal static class ModificationAnalyzer
             }
         }
 
-        return 2;
+        return refs.Count > MaxReferences ? 1 : 2;
     }
 
-    private readonly record struct Verdict(PdfChangeCategory Category, bool Allowed, string Description);
+    internal readonly record struct Verdict(PdfChangeCategory Category, bool Allowed, string Description, bool Unchecked = false);
 
     private static int Severity(PdfChangeCategory c) => c switch
     {
@@ -253,8 +534,8 @@ internal static class ModificationAnalyzer
             work.Enqueue((info.Number, infoObj, assigned[info.Number]));
         }
 
-        int budget = 1 << 20;
-        while (work.Count > 0 && budget-- > 0)
+        // Each object is queued again only when a stricter verdict replaces the one it has, so the queue ends.
+        while (work.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
             (_, PdfObject value, (PdfChangeCategory Cat, bool Allowed, string Why) verdict) = work.Dequeue();
@@ -276,12 +557,17 @@ internal static class ModificationAnalyzer
                     mine = annot;
                 }
 
+                // Reached in several ways, an object takes the strictest of each part. A verdict can only get stricter, so this ends.
                 if (assigned.TryGetValue(target, out var existing))
                 {
-                    if (Severity(existing.Cat) >= Severity(mine.Cat) && (!existing.Allowed || mine.Allowed))
+                    (PdfChangeCategory Cat, bool Allowed, string Why) strictest = Severity(existing.Cat) >= Severity(mine.Cat) ? existing : mine;
+                    strictest.Allowed = existing.Allowed && mine.Allowed;
+                    if (strictest.Cat == existing.Cat && strictest.Allowed == existing.Allowed)
                     {
                         continue;
                     }
+
+                    mine = strictest;
                 }
 
                 assigned[target] = mine;
@@ -291,8 +577,9 @@ internal static class ModificationAnalyzer
 
         foreach ((int n, PdfObject o) in fresh)
         {
-            if (IsStructural(o))
+            if (IsStructural(o) && !assigned.ContainsKey(n))
             {
+                changes.Add(new PdfSignatureChange(n, PdfChangeCategory.Other, true, "new cross-reference or object stream"));
                 continue;
             }
 
@@ -324,8 +611,7 @@ internal static class ModificationAnalyzer
     {
         var stack = new Stack<PdfObject>();
         stack.Push(root is PdfStream st ? st.Dictionary : root);
-        int budget = 1 << 16;
-        while (stack.Count > 0 && budget-- > 0)
+        while (stack.Count > 0)
         {
             PdfObject o = stack.Pop();
             switch (o)
@@ -336,7 +622,7 @@ internal static class ModificationAnalyzer
                 case PdfDictionary d:
                     foreach (KeyValuePair<string, PdfObject> kv in d.Entries)
                     {
-                        if (kv.Key is not ("Parent" or "P"))
+                        if (!IsBackReference(d, kv.Key))
                         {
                             stack.Push(kv.Value);
                         }
@@ -510,7 +796,7 @@ internal static class ModificationAnalyzer
 
     // ---- Classification -------------------------------------------------------------------------------------------------
 
-    private sealed class Context
+    internal sealed class Context
     {
         private readonly PdfDocument _doc;
         private readonly PdfRevision _signed;
@@ -525,12 +811,24 @@ internal static class ModificationAnalyzer
         private readonly int _first;
         private readonly int _lastRev;
         private readonly Dictionary<int, bool> _timestampRevision = [];
+        private readonly CancellationToken _ct;
+        private readonly SignatureChecks _checks;
+        private int _timestampChecks;
+        private readonly HashSet<string>[] _lockFields;
+        private long _listBudget;
+
+        /// <summary>Set when a list was not compared because the budget for them ran out.</summary>
+        public bool GaveUp { get; private set; }
 
         /// <summary>The object number being classified; decides whether a document time-stamp's own update made it.</summary>
         public int Current = -1;
 
-        public Context(PdfDocument doc, PdfRevision signed, PdfRevision newest, int level, bool approvalOnly, List<PdfSignatureLock> locks, IReadOnlyList<PdfRevision> revs, int first, int lastRev)
+        public Context(PdfDocument doc, PdfRevision signed, PdfRevision newest, int level, bool approvalOnly, List<PdfSignatureLock> locks, IReadOnlyList<PdfRevision> revs, int first, int lastRev, SignatureChecks checks, CancellationToken ct)
         {
+            _checks = checks;
+            _ct = ct;
+            _listBudget = (1L << 22) + doc.FileLength;
+            _lockFields = [.. locks.Select(static l => l.Fields.ToHashSet())];
             _revs = revs;
             _first = first;
             _lastRev = lastRev;
@@ -663,6 +961,7 @@ internal static class ModificationAnalyzer
         {
             PdfChangeCategory cat = PdfChangeCategory.ValidationData;
             bool allowed = true;
+            bool refused = false;
             var why = new List<string>();
             foreach (string k in keys)
             {
@@ -693,6 +992,7 @@ internal static class ModificationAnalyzer
                             }
 
                             allowed &= form.Allowed;
+                            refused |= !form.Allowed && !form.Unchecked;
                             break;
                         }
 
@@ -700,11 +1000,12 @@ internal static class ModificationAnalyzer
                         why.Add("/" + k);
                         cat = PdfChangeCategory.Other;
                         allowed = false;
+                        refused = true;
                         break;
                 }
             }
 
-            return new Verdict(cat, allowed, "catalog changed: " + string.Join(", ", why));
+            return new Verdict(cat, allowed, "catalog changed: " + string.Join(", ", why), !allowed && !refused);
         }
 
         private Verdict ClassifyPage(PdfDictionary b, PdfDictionary a, List<string> keys)
@@ -722,8 +1023,18 @@ internal static class ModificationAnalyzer
         // all of them new signature fields or widgets, is exactly what signing does, and new form fields stay a permitted form
         // change at P = 2. Everything else about the list (an entry removed, replaced or reordered, an existing object appended,
         // a new annotation that is not a form widget) is an annotation change, which needs P = 3.
-        private Verdict JudgeAppended(PdfArray? before, PdfArray? after, string what)
+        public Verdict JudgeAppended(PdfArray? before, PdfArray? after, string what)
         {
+            _ct.ThrowIfCancellationRequested();
+
+            // Many pages can name one long list, so their lengths are counted together.
+            _listBudget -= (before?.Count ?? 0) + (long)(after?.Count ?? 0);
+            if (_listBudget < 0)
+            {
+                GaveUp = true;
+                return new Verdict(PdfChangeCategory.Annotation, true, what + " was not compared");
+            }
+
             var added = new List<PdfObject>();
             if (!AppendsOnly(before, after, added))
             {
@@ -752,14 +1063,23 @@ internal static class ModificationAnalyzer
                 allSignatures &= IsSignatureField(d);
             }
 
-            if (allSignatures)
+            // Where nothing but a time-stamp may be added, the only signature field a time-stamp's update brings is its own.
+            if (allSignatures && (_level >= 2 || added.TrueForAll(HoldsTimestamp)))
             {
                 return Gate(PdfChangeCategory.FormFieldValue, 2, "signature fields were added to " + what, null, signing: true);
             }
 
-            if (!allFields && _approvalOnly && AllNewMarkup(added))
+            // A signature or time-stamp added later brings its widget to the same list; that must not change what the markup is.
+            List<PdfObject> others = added.FindAll(raw => !(raw is PdfReference r && _signed.GetObject(r.Number) is null
+                && _newest.Resolve(raw) is PdfDictionary d && IsFieldOrWidget(d) && IsSignatureField(d)));
+            if (!allFields && _approvalOnly && others.Count > 0 && AllNewMarkup(others))
             {
-                return new Verdict(PdfChangeCategory.Annotation, true, "text markup annotations were added to " + what + " (allowed after an approval signature)");
+                return new Verdict(PdfChangeCategory.Annotation, true, "text markup annotations were added to " + what + ApprovalMarkup);
+            }
+
+            if (allSignatures)
+            {
+                return Gate(PdfChangeCategory.FormFieldValue, 2, "signature fields were added to " + what, null);
             }
 
             return allFields
@@ -804,6 +1124,57 @@ internal static class ModificationAnalyzer
             return true;
         }
 
+        private bool HoldsTimestamp(PdfObject raw) =>
+            _newest.Resolve(raw) is PdfDictionary d && _newest.Resolve(d.GetRaw("V")) is PdfDictionary v && v.GetName("Type") == "DocTimeStamp";
+
+        /// <summary>
+        /// The entries of a signed field or widget that may differ: none when it is locked; otherwise the filled value and its
+        /// appearance from level 2, the annotation's own entries from level 3, and what signing an empty signature field sets.
+        /// </summary>
+        public HashSet<string> FreeFieldKeys(PdfDictionary signed, PdfDictionary current, int number)
+        {
+            var free = new HashSet<string>();
+            if (FieldName(signed) is { } name && IsLocked(name))
+            {
+                return free;
+            }
+
+            if (_level >= 2)
+            {
+                free.UnionWith(FillKeys);
+            }
+
+            if (_level >= 3)
+            {
+                free.UnionWith(AnnotKeys);
+            }
+
+            if (FieldType(signed) != "Sig")
+            {
+                return free;
+            }
+
+            if (_signed.Resolve(signed.GetRaw("V")) is not null)
+            {
+                // A signature is not replaced.
+                free.Remove("V");
+                return free;
+            }
+
+            Current = number;
+            if (_newest.Resolve(current.GetRaw("V")) is PdfDictionary v && IsSignatureDictionary(v)
+                && (_level >= 2 || (v.GetName("Type") == "DocTimeStamp" && IsTimestampUpdate())))
+            {
+                free.UnionWith(FillKeys);
+                if (!signed.ContainsKey("Lock"))
+                {
+                    free.Add("Lock");
+                }
+            }
+
+            return free;
+        }
+
         // A field or widget of type Sig that is empty or holds a signature dictionary.
         private static bool IsSignatureField(PdfDictionary d) =>
             FieldType(d) == "Sig" && (d.GetRaw("V") is null || (d.Get("V") is PdfDictionary v && IsSignatureDictionary(v)));
@@ -834,7 +1205,7 @@ internal static class ModificationAnalyzer
         }
 
         // The form dictionary may gain signature fields, set /SigFlags bits and extend /DR; the other defaults are form-fill state.
-        private Verdict AcroFormVerdict(PdfDictionary? before, PdfDictionary after)
+        public Verdict AcroFormVerdict(PdfDictionary? before, PdfDictionary after)
         {
             List<string> keys = before is null ? [.. after.Keys] : DiffKeys(before, after);
             if (!keys.TrueForAll(AcroFormKeys.Contains))
@@ -843,6 +1214,7 @@ internal static class ModificationAnalyzer
             }
 
             bool allowed = true;
+            bool refused = false;
             var why = new List<string>();
             foreach (string k in keys)
             {
@@ -869,10 +1241,11 @@ internal static class ModificationAnalyzer
                 }
 
                 allowed &= v.Allowed;
+                refused |= !v.Allowed && !v.Unchecked;
                 why.Add(v.Description);
             }
 
-            return new Verdict(allowed ? PdfChangeCategory.FormFieldValue : PdfChangeCategory.Other, allowed, string.Join("; ", why));
+            return new Verdict(allowed ? PdfChangeCategory.FormFieldValue : PdfChangeCategory.Other, allowed, string.Join("; ", why), !allowed && !refused);
         }
 
         // /DR may gain resources (a font an appearance names); every resource it had must stay as it was.
@@ -965,7 +1338,7 @@ internal static class ModificationAnalyzer
         }
 
         // True when every revision after the signed one that touched the current object is a document time-stamp's update.
-        private bool IsTimestampUpdate()
+        public bool IsTimestampUpdate()
         {
             bool touched = false;
             for (int k = _first; k <= _lastRev; k++)
@@ -992,19 +1365,38 @@ internal static class ModificationAnalyzer
                 return known;
             }
 
+            // Only a time-stamp a signature field holds, covering exactly this update and matching its bytes, counts. The authority
+            // need not be trusted here; its own verification says whether it is.
             bool found = false;
-            foreach (int m in _revs[k].ChangedObjectNumbers)
+            _checks.Signatures ??= _doc.GetSignatures();
+            foreach (PdfSignature s in _checks.Signatures)
             {
-                try
+                if (s.Kind != PdfSignatureKind.DocumentTimestamp || s.Dictionary.Reference is not { } at || !_revs[k].Changes(at.Number)
+                    || _timestampChecks >= MaxTimestampChecks)
                 {
-                    if (_revs[k].GetObject(m) is PdfDictionary d && d.GetName("Type") == "DocTimeStamp" && d.ContainsKey("ByteRange") && d.ContainsKey("Contents"))
-                    {
-                        found = true;
-                        break;
-                    }
+                    continue;
                 }
-                catch (PdfFormatException)
+
+                _timestampChecks++;
+                if (!_checks.Timestamps.TryGetValue((at.Number, k), out bool matches))
                 {
+                    try
+                    {
+                        PdfSignatureVerification v = s.Verify(new PdfSignatureVerifyOptions { AnalyzeModifications = false }, _ct);
+                        matches = v.ByteRange == PdfByteRangeStatus.Valid && v.CoveredRevision == k && v.Integrity == PdfCheckStatus.Valid && v.SignatureCheck == PdfCheckStatus.Valid;
+                    }
+                    catch (PdfException e) when (e is not PdfSourceChangedException)
+                    {
+                        // A time-stamp that cannot be read allows nothing.
+                    }
+
+                    _checks.Timestamps[(at.Number, k)] = matches;
+                }
+
+                if (matches)
+                {
+                    found = true;
+                    break;
                 }
             }
 
@@ -1014,9 +1406,15 @@ internal static class ModificationAnalyzer
 
         private bool IsLocked(string field)
         {
-            foreach (PdfSignatureLock l in _locks)
+            if (field == TooDeepField)
             {
-                bool listed = l.Fields.Contains(field);
+                return _locks.Count > 0;
+            }
+
+            for (int i = 0; i < _locks.Count; i++)
+            {
+                PdfSignatureLock l = _locks[i];
+                bool listed = _lockFields[i].Contains(field);
                 if (l.Action == PdfLockAction.All || (l.Action == PdfLockAction.Include && listed) || (l.Action == PdfLockAction.Exclude && !listed))
                 {
                     return true;
@@ -1057,7 +1455,7 @@ internal static class ModificationAnalyzer
         {
             var parts = new List<string>();
             PdfDictionary? cur = d;
-            for (int i = 0; i < 32 && cur is not null; i++)
+            for (int i = 0; i < MaxFieldDepth && cur is not null; i++)
             {
                 if (cur.GetString("T") is { } t)
                 {
@@ -1065,6 +1463,11 @@ internal static class ModificationAnalyzer
                 }
 
                 cur = cur.GetDictionary("Parent");
+            }
+
+            if (cur is not null)
+            {
+                return TooDeepField;
             }
 
             if (parts.Count == 0)
@@ -1111,6 +1514,7 @@ internal static class ModificationAnalyzer
             }
 
             var stack = new Stack<PdfObject>();
+            var resources = new HashSet<object>(ReferenceEqualityComparer.Instance);
             foreach (PdfPageNode page in _doc.WalkPages(_signed.Catalog, "signed revision"))
             {
                 if (page.Dictionary.Reference is { } pr)
@@ -1131,15 +1535,15 @@ internal static class ModificationAnalyzer
                     }
                 }
 
-                if (page.Resources is { } res)
+                if (page.Resources is { } res && resources.Add(res))
                 {
                     stack.Push(res);
                 }
             }
 
-            int budget = 1 << 18;
-            while (stack.Count > 0 && budget-- > 0)
+            while (stack.Count > 0)
             {
+                _ct.ThrowIfCancellationRequested();
                 PdfObject o = stack.Pop();
                 switch (o)
                 {
@@ -1153,7 +1557,7 @@ internal static class ModificationAnalyzer
                     case PdfDictionary d:
                         foreach (KeyValuePair<string, PdfObject> kv in d.Entries)
                         {
-                            if (kv.Key is not ("Parent" or "P"))
+                            if (!IsBackReference(d, kv.Key))
                             {
                                 stack.Push(kv.Value);
                             }

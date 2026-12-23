@@ -173,7 +173,7 @@ public class SigningTests
         byte[] two;
         using (PdfDocument doc = Editable(one))
         {
-            doc.Form!.SetValue("Name", "filled in after the first signature");
+            doc.Form!.SetValue("Other", "filled in after the first signature");
             two = SignToBytes(doc, Credential(TestPki.Shared.EcSigner), new PdfSigningOptions { FieldName = "Second", Timestamp = tsa.Callback });
         }
 

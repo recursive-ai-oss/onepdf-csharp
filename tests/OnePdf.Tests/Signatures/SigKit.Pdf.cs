@@ -38,7 +38,10 @@ internal static class SignedPdf
         /// </summary>
         public bool PreparedContent { get; init; }
 
-        /// <summary>Extra objects (number to body) written into the signed revision, for prepared and hidden objects.</summary>
+        /// <summary>
+        /// Extra objects (number to body) written into the signed revision, for prepared and hidden objects. A number the file already
+        /// uses replaces that object's body.
+        /// </summary>
         public IReadOnlyDictionary<int, string> ExtraObjects { get; init; } = new Dictionary<int, string>();
 
         /// <summary>Hold the byte range in its own object 12 and refer to it, instead of a direct array.</summary>
@@ -61,6 +64,11 @@ internal static class SignedPdf
 
         void Obj(int n, string body)
         {
+            if (o.ExtraObjects.TryGetValue(n, out string? replacement))
+            {
+                body = replacement;
+            }
+
             offsets[n] = sb.Length;
             sb.Append(n).Append(" 0 obj\n").Append(body).Append("\nendobj\n");
         }
@@ -100,7 +108,10 @@ internal static class SignedPdf
 
         foreach ((int n, string body) in o.ExtraObjects)
         {
-            Obj(n, body);
+            if (!offsets.ContainsKey(n))
+            {
+                Obj(n, body);
+            }
         }
 
         if (o.FontObject)

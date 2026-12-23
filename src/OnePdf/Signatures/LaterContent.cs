@@ -1,0 +1,1270 @@
+using System.Linq;
+using OnePdf.Content;
+
+namespace OnePdf.Internal;
+
+/// <summary>The numbers behind the rules for what may be added after signing. They are first choices, meant to be tuned.</summary>
+internal static class LaterContentLimits
+{
+    public const int MaxAppearanceBytes = 1 << 20;
+    public const int MaxTrustedAppearanceBytes = 16 << 20;
+    public const long MaxAllAppearanceBytes = 64 << 20;
+    public const int MaxForms = 256;
+    public const int MaxNodes = 1 << 16;
+    public const int MaxDepth = 32;
+
+    /// <summary>Most later signatures verified for the sake of their visible appearance.</summary>
+    public const int MaxSignatureChecks = 64;
+}
+
+/// <summary>
+/// What has been worked out about the signatures of one document under one set of options: each is verified once, however many
+/// earlier signatures ask about it. It lives for one call, so that nothing is reused after the options, the time or the
+/// revocation data may have changed.
+/// </summary>
+internal sealed class SignatureChecks
+{
+    public IReadOnlyList<PdfSignature>? Signatures { get; set; }
+
+    /// <summary>By signature dictionary: the revision it covers when it proves its signer, else -1.</summary>
+    public Dictionary<int, int> Covered { get; } = [];
+
+    /// <summary>By signature dictionary: whether a document time-stamp matches the revision of the given index.</summary>
+    public Dictionary<(int Number, int Revision), bool> Timestamps { get; } = [];
+}
+
+/// <summary>
+/// Judges what a viewer would draw from things added or changed after signing: the answer is "shows nothing", "a kind of addition
+/// that leaves the page readable", or neither, in which case the change is reported as one that could not be checked. A viewer also
+/// draws annotations and fields that have no <c>/AP</c>, from their other entries, so a missing appearance is never enough by itself.
+/// </summary>
+internal sealed class LaterContent
+{
+    private static readonly string[] FieldContent = ["V", "DV", "RV", "MK", "Opt", "AS"];
+
+    private readonly PdfDocument _doc;
+    private readonly PdfRevision _signed;
+    private readonly PdfRevision _current;
+    private readonly IReadOnlyList<PdfRevision> _revs;
+    private readonly PdfSignatureVerifyOptions _options;
+    private readonly SignatureChecks _checks;
+    private readonly CancellationToken _ct;
+    private readonly Dictionary<int, int> _verified = [];
+    private readonly SortedSet<int> _rejected = [];
+    private readonly Dictionary<int, Dictionary<int, int>> _firstListed = []; // Per page (-1: the field list): object, revision.
+    private (bool Read, bool OnlySignatures, HashSet<string> Settings, HashSet<string> Drawn)? _signedForm;
+    private readonly Dictionary<(PdfRevision, int, AppearanceAllows), PdfStream[]?> _read = []; // Per stream: what it draws, or null.
+    private long _appearanceBytes; // What may still be decoded to judge appearances.
+    private long _nodes;
+
+    public LaterContent(PdfDocument doc, PdfRevision signed, PdfRevision current, IReadOnlyList<PdfRevision> revs, PdfSignatureVerifyOptions options, SignatureChecks checks, CancellationToken ct)
+    {
+        _checks = checks;
+        _doc = doc;
+        _signed = signed;
+        _current = current;
+        _revs = revs;
+        _options = options;
+        _ct = ct;
+        _nodes = (1L << 22) + doc.FileLength;
+        _appearanceBytes = LaterContentLimits.MaxAllAppearanceBytes + doc.FileLength;
+    }
+
+    /// <summary>
+    /// The later signatures that were asked to justify something visible and did not: the object number of the signature dictionary,
+    /// or of the field holding it when the dictionary is direct.
+    /// </summary>
+    public IReadOnlyCollection<int> RejectedSignatures => _rejected;
+
+    /// <summary>The entries added to a list that could not be checked because of what they are.</summary>
+    public HashSet<int> RefusedAdditions { get; } = [];
+
+    // ---- Lists of annotations and fields --------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Why the difference between a signed list of annotations or fields and the current one could not be checked, or null when
+    /// everything added may be added and nothing that shows was removed or moved. <paramref name="page"/> is the page's object
+    /// number, or -1 for a list of fields.
+    /// </summary>
+    public string? ListProblem(PdfArray? before, PdfArray? after, int page)
+    {
+        _ct.ThrowIfCancellationRequested();
+        int old = before?.Count ?? 0;
+        int now = after?.Count ?? 0;
+        _nodes -= old + (long)now;
+        if (_nodes < 0)
+        {
+            return "has too many entries to check";
+        }
+
+        var unmatched = new Dictionary<int, int>();
+        var direct = new List<PdfObject>();
+        for (int i = 0; i < old; i++)
+        {
+            if (before!.GetRaw(i) is PdfReference r)
+            {
+                unmatched[r.Number] = unmatched.GetValueOrDefault(r.Number) + 1;
+            }
+            else
+            {
+                direct.Add(before.GetRaw(i));
+            }
+        }
+
+        var added = new List<PdfObject>();
+        var kept = new List<int>();
+        int nextDirect = 0;
+        for (int i = 0; i < now; i++)
+        {
+            PdfObject raw = after!.GetRaw(i);
+            if (raw is PdfReference r && unmatched.GetValueOrDefault(r.Number) > 0)
+            {
+                unmatched[r.Number]--;
+                kept.Add(r.Number);
+            }
+            else if (raw is not PdfReference && nextDirect < direct.Count && ModificationAnalyzer.DeepEqual(direct[nextDirect], raw))
+            {
+                nextDirect++;
+            }
+            else
+            {
+                added.Add(raw);
+            }
+        }
+
+        // Where the list is refused before its additions are judged, those that show something are refused with it.
+        string Refuse(string why)
+        {
+            foreach (PdfObject raw in added)
+            {
+                _ct.ThrowIfCancellationRequested();
+                if (raw is PdfReference r && !ShowsNothing(_current, raw))
+                {
+                    RefusedAdditions.Add(r.Number);
+                }
+            }
+
+            return why;
+        }
+
+        for (int i = nextDirect; i < direct.Count; i++)
+        {
+            if (!ShowsNothing(_signed, direct[i]))
+            {
+                return Refuse("had an entry that shows on the page removed");
+            }
+        }
+
+        var order = new List<int>(kept.Count);
+        for (int i = 0; i < old; i++)
+        {
+            if (before!.GetRaw(i) is not PdfReference r)
+            {
+                continue;
+            }
+
+            if (unmatched.GetValueOrDefault(r.Number) > 0)
+            {
+                unmatched[r.Number]--;
+                if (!ShowsNothing(_signed, r))
+                {
+                    return Refuse("had an entry that shows on the page removed");
+                }
+            }
+            else
+            {
+                order.Add(r.Number);
+            }
+        }
+
+        // Later entries are painted over earlier ones.
+        if (page >= 0 && !order.SequenceEqual(kept))
+        {
+            return Refuse("was reordered");
+        }
+
+        // Every entry is judged, so that each later signature among them gets its own verdict.
+        bool refused = false;
+        var times = new Dictionary<int, int>();
+        for (int i = 0; i < now; i++)
+        {
+            if (after!.GetRaw(i) is PdfReference r)
+            {
+                times[r.Number] = times.GetValueOrDefault(r.Number) + 1;
+            }
+        }
+
+        foreach (PdfObject raw in added)
+        {
+            _ct.ThrowIfCancellationRequested();
+
+            // Asked first, and also of a trusted signature's widget: drawn once more, a translucent appearance covers more.
+            if (raw is PdfReference r && !ShowsNothing(_current, raw) && (times[r.Number] > 1 || ExistedBeforeListed(r.Number, page)))
+            {
+                refused = true;
+                RefusedAdditions.Add(r.Number);
+                continue;
+            }
+
+            if (!MayBeAdded(raw, page))
+            {
+                refused = true;
+                if (raw is PdfReference entry)
+                {
+                    RefusedAdditions.Add(entry.Number);
+                }
+            }
+        }
+
+        return refused ? "gained an entry that could change what the page shows" : null;
+    }
+
+    // Whether the object was already there before the update that put it on this list: it then is listed once more, or brought
+    // onto the page after the fact. True when that cannot be told.
+    private bool ExistedBeforeListed(int number, int page)
+    {
+        if (_signed.GetObject(number) is not null)
+        {
+            return true;
+        }
+
+        if (!_firstListed.TryGetValue(page, out Dictionary<int, int>? first))
+        {
+            _firstListed[page] = first = [];
+            for (int k = 0; k < _revs.Count; k++)
+            {
+                _ct.ThrowIfCancellationRequested();
+                PdfDictionary? holder = page < 0
+                    ? _revs[k].Catalog is { } catalog ? Get(_revs[k], catalog, "AcroForm") as PdfDictionary : null
+                    : _revs[k].GetObject(page) as PdfDictionary;
+                if (holder is null || Get(_revs[k], holder, page < 0 ? "Fields" : "Annots") is not PdfArray list)
+                {
+                    continue;
+                }
+
+                if ((_nodes -= list.Count + 1) < 0)
+                {
+                    break;
+                }
+
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list.GetRaw(i) is PdfReference entry)
+                    {
+                        first.TryAdd(entry.Number, k);
+                    }
+                }
+            }
+        }
+
+        return !first.TryGetValue(number, out int listed) || (listed > 0 && _revs[listed - 1].GetObject(number) is not null);
+    }
+
+    // Markup counts as visible content like anything else: a mark over text can change what it says.
+    private bool MayBeAdded(PdfObject raw, int page) =>
+        ShowsNothing(_current, raw)
+        || (DictionaryOf(_current, raw) is { } d && IsWidget(_current, d) && FieldType(_current, d) == "Sig" && HasPlainActions(_current, d)
+            && SignatureMayShow(raw is PdfReference w ? w.Number : -1, d, page));
+
+    // ---- What shows -----------------------------------------------------------------------------------------------------
+
+    /// <summary>Whether a viewer would draw nothing for this annotation or field, and runs nothing for it.</summary>
+    public bool ShowsNothing(bool signed, PdfObject raw) => ShowsNothing(signed ? _signed : _current, raw);
+
+    private bool ShowsNothing(PdfRevision rev, PdfObject raw)
+    {
+        if (DictionaryOf(rev, raw) is not { } d)
+        {
+            return true;
+        }
+
+        if (!HasPlainActions(rev, d) || !HasShortChain(rev, d))
+        {
+            return false;
+        }
+
+        bool appearance = Get(rev, d, "AP") is not null;
+        if (!IsWidget(rev, d))
+        {
+            return !appearance && d.GetRaw("IRT") is null && Name(rev, d, "Subtype") switch
+            {
+                "Link" => BorderWidth(rev, d) == 0,
+                // A reference to a missing object does not say closed: a later update could define it.
+                "Popup" => d.GetRaw("Open") is null || Get(rev, d, "Open") is PdfBoolean { Value: false },
+                _ => false,
+            };
+        }
+
+        // Viewers make a frame or a flag of their own as large as the box of a button or a signature field, whatever its
+        // appearance says, and whatever a signature that was not judged holds. A signature field's appearance is drawn even where
+        // /Rect is a point, so it has to paint nothing as well.
+        if (HasBox(rev, d) || (appearance && !(FieldType(rev, d) == "Sig" && SignatureLookIsBlank(rev, d))))
+        {
+            return false;
+        }
+
+        // Viewers redraw from these when the form asks for it. A signature's own /V draws nothing.
+        return Array.TrueForAll(FieldContent, k => rev.Resolve(Inherited(rev, d, k)) is not { } value || (k == "V" && IsSignature(rev, d, value)));
+    }
+
+    private static bool IsSignature(PdfRevision rev, PdfDictionary field, PdfObject? value) =>
+        FieldType(rev, field) == "Sig" && value is PdfDictionary v && (v.ContainsKey("ByteRange") || Name(rev, v, "Type") is "Sig" or "DocTimeStamp");
+
+    // A link or a destination, and nothing that runs by itself.
+    private static bool HasPlainActions(PdfRevision rev, PdfDictionary d) =>
+        Get(rev, d, "AA") is null && Get(rev, d, "PA") is null
+        && (Get(rev, d, "A") is not { } a
+            || (a is PdfDictionary action && Name(rev, action, "S") is "URI" or "GoTo" && Get(rev, action, "Next") is null));
+
+    // Viewers follow /Parent further than this library reads it.
+    private static bool HasShortChain(PdfRevision rev, PdfDictionary d)
+    {
+        PdfDictionary? current = d;
+        for (int i = 0; i < LaterContentLimits.MaxDepth && current is not null; i++)
+        {
+            current = Get(rev, current, "Parent") as PdfDictionary;
+        }
+
+        return current is null;
+    }
+
+    // A field that only groups others has no box of its own.
+    private static bool HasBox(PdfRevision rev, PdfDictionary d) =>
+        !(Get(rev, d, "Subtype") is null && Get(rev, d, "Rect") is null && d.ContainsKey("Kids")) && HasArea(rev, d);
+
+    private static bool IsWidget(PdfRevision rev, PdfDictionary d) => Name(rev, d, "Subtype") is null or "Widget";
+
+    // A rectangle that is missing or cannot be read is taken to cover something.
+    private static bool HasArea(PdfRevision rev, PdfDictionary d)
+    {
+        if (Get(rev, d, "Rect") is not { } rect)
+        {
+            return true;
+        }
+
+        return Numbers(rev, rect, 4) is not { } r || (r[0] != r[2] && r[1] != r[3]);
+    }
+
+    private static double BorderWidth(PdfRevision rev, PdfDictionary d)
+    {
+        if (Get(rev, d, "BS") is PdfDictionary bs)
+        {
+            return Number(Get(rev, bs, "W")) ?? 1;
+        }
+
+        return Get(rev, d, "Border") is PdfArray { Count: >= 3 } b ? Number(rev.Resolve(b.GetRaw(2))) ?? 1 : 1;
+    }
+
+    // ---- Later signatures -----------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Whether the signature a field or widget holds lets it show something: its cryptography is valid, it leads to a trust anchor
+    /// of the caller's under the caller's options, and it covers the appearance as it is now. A document time-stamp never does.
+    /// </summary>
+    public bool SignatureMayShow(int number, PdfDictionary widget, int page)
+    {
+        if (Justifies(number, widget, page))
+        {
+            return true;
+        }
+
+        // Name what the caller would have to verify: the signature dictionary, or the field that holds a direct one.
+        PdfDictionary? holder = widget;
+        int at = number;
+        for (int i = 0; i < LaterContentLimits.MaxDepth && holder is not null; i++)
+        {
+            if (holder.GetRaw("V") is { } value)
+            {
+                if (value is PdfReference r)
+                {
+                    at = r.Number;
+                }
+
+                if (at >= 0 && _current.Resolve(value) is PdfDictionary)
+                {
+                    _rejected.Add(at);
+                }
+
+                break;
+            }
+
+            at = holder.GetRaw("Parent") is PdfReference parent ? parent.Number : -1;
+            holder = Get(_current, holder, "Parent") as PdfDictionary;
+        }
+
+        return false;
+    }
+
+    private bool Justifies(int number, PdfDictionary widget, int page)
+    {
+        if (number < 0 || Inherited(_current, widget, "V") is not PdfReference value || _current.Resolve(value) is not PdfDictionary signature
+            || Name(_current, signature, "Type") == "DocTimeStamp")
+        {
+            return false;
+        }
+
+        int covered = VerifiedRevision(value.Number);
+        if (covered < 0 || !Unchanged(_revs[covered], number) || !BringsItsOwnResources(widget))
+        {
+            return false;
+        }
+
+        return page < 0
+            || (_revs[covered].GetObject(page) is PdfDictionary then && _revs[covered].Resolve(then.GetRaw("Annots")) is PdfArray annots
+                && Enumerable.Range(0, Math.Min(annots.Count, LaterContentLimits.MaxNodes)).Any(i => annots.GetRaw(i) is PdfReference r && r.Number == number));
+    }
+
+    // A name the appearance does not bring along is looked up in the form's /DR, which can change later.
+    private bool BringsItsOwnResources(PdfDictionary widget)
+    {
+        var missing = new HashSet<string>(StringComparer.Ordinal);
+        return CollectAppearances(_current, widget, missing, wellFormed: true) && missing.Count == 0;
+    }
+
+    // The revision a later signature covers when it verifies, or -1.
+    private int VerifiedRevision(int number)
+    {
+        if (_verified.TryGetValue(number, out int known))
+        {
+            return known;
+        }
+
+        int covered = -1;
+        // The bound stays per analysis, whether or not a verdict is already there.
+        bool allowed = _verified.Count < LaterContentLimits.MaxSignatureChecks;
+        if (allowed && _checks.Covered.TryGetValue(number, out int shared))
+        {
+            covered = shared;
+        }
+        else if (allowed)
+        {
+            try
+            {
+                _checks.Signatures ??= _doc.GetSignatures();
+                foreach (PdfSignature s in _checks.Signatures)
+                {
+                    if (s.Kind == PdfSignatureKind.Signature && s.Dictionary.Reference?.Number == number)
+                    {
+                        PdfSignatureVerification v = SignatureVerifier.Verify(s, _options, _ct, compareRevisions: false);
+                        if (v.ProvesSigner && v.CoveredRevision >= 0 && v.CoveredRevision < _revs.Count)
+                        {
+                            covered = v.CoveredRevision;
+                        }
+
+                        break;
+                    }
+                }
+            }
+            catch (PdfException e) when (e is not PdfSourceChangedException)
+            {
+                // A signature that cannot be read allows nothing.
+            }
+
+            _checks.Covered[number] = covered;
+        }
+
+        _verified[number] = covered;
+        return covered;
+    }
+
+    // The widget and everything it draws with is as it was in the revision the signature covers.
+    private bool Unchanged(PdfRevision then, int number)
+    {
+        var seen = new HashSet<int>();
+        var stack = new Stack<PdfObject>();
+        stack.Push(new PdfReference(number, 0));
+        bool widget = true; // The first dictionary reached: only its own /P, /Parent and /V lead elsewhere.
+        int left = LaterContentLimits.MaxNodes;
+        while (stack.Count > 0)
+        {
+            _ct.ThrowIfCancellationRequested();
+            if (--left < 0 || --_nodes < 0)
+            {
+                return false;
+            }
+
+            switch (stack.Pop())
+            {
+                case PdfReference r when seen.Add(r.Number):
+                    PdfObject? was = then.GetObject(r.Number);
+                    PdfObject? now = _current.GetObject(r.Number);
+                    if (was is null || now is null)
+                    {
+                        if (was is null && now is null)
+                        {
+                            break;
+                        }
+
+                        return false;
+                    }
+
+                    if (!ModificationAnalyzer.DeepEqual(was, now))
+                    {
+                        return false;
+                    }
+
+                    stack.Push(now);
+                    break;
+                case PdfStream s:
+                    stack.Push(s.Dictionary);
+                    break;
+                case PdfDictionary d:
+                    foreach (KeyValuePair<string, PdfObject> kv in d.Entries)
+                    {
+                        if (!widget || kv.Key is not ("P" or "Parent" or "V"))
+                        {
+                            stack.Push(kv.Value);
+                        }
+                    }
+
+                    widget = false;
+
+                    break;
+                case PdfArray a:
+                    for (int i = 0; i < a.Count && stack.Count <= LaterContentLimits.MaxNodes; i++)
+                    {
+                        stack.Push(a.GetRaw(i));
+                    }
+
+                    if (a.Count > LaterContentLimits.MaxNodes)
+                    {
+                        return false;
+                    }
+
+                    break;
+            }
+        }
+
+        return true;
+    }
+
+    // ---- Form fields ----------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Narrows what the permission level frees on a signed field or widget. Keys taken out of <paramref name="free"/> are compared
+    /// again: those also returned can only be reported as not checked, the others as not allowed.
+    /// </summary>
+    public HashSet<string> RestrictField(HashSet<string> free, PdfDictionary signed, PdfDictionary current, int number, IReadOnlySet<string> fillKeys, IReadOnlySet<string> annotationKeys)
+    {
+        var unchecked_ = new HashSet<string>();
+        if (free.Count == 0)
+        {
+            return unchecked_;
+        }
+
+        string? type = FieldType(_signed, signed);
+        long flags = (long)(Number(_signed.Resolve(Inherited(_signed, signed, "Ff"))) ?? 0);
+        if (type != "Sig" && (flags & 1) != 0)
+        {
+            free.Clear(); // read-only
+            return unchecked_;
+        }
+
+        if (type == "Btn" && (flags & (1 << 16)) != 0)
+        {
+            free.ExceptWith(fillKeys); // a push button has no value to fill in
+        }
+
+        if (!HasShortChain(_signed, signed) || !HasShortChain(_current, current))
+        {
+            unchecked_.UnionWith(free);
+            free.Clear();
+            return unchecked_;
+        }
+
+        PdfObject? before = _signed.Resolve(Inherited(_signed, signed, "V"));
+        PdfObject? after = _current.Resolve(Inherited(_current, current, "V"));
+        bool filling = false;
+        if (type == "Sig")
+        {
+            if (before is not null)
+            {
+                unchecked_.UnionWith(["AP", "AS"]);
+            }
+            else if (after is PdfDictionary v && (v.ContainsKey("ByteRange") || Name(_current, v, "Type") is "Sig" or "DocTimeStamp"))
+            {
+                // A signature without area whose appearance paints nothing needs no trust: it shows nothing.
+                bool unseen = !current.ContainsKey("Kids") && !HasArea(_signed, signed) && !HasArea(_current, current) && SignatureLookIsBlank(_current, current);
+                if (!unseen && !SignatureMayShow(number, current, -1))
+                {
+                    unchecked_.UnionWith(["V", "AP", "AS", "I"]);
+                }
+            }
+            else
+            {
+                free.ExceptWith(["AP", "AS", "I"]); // the appearance of an unsigned signature field
+                if (after is not null)
+                {
+                    unchecked_.Add("V");
+                }
+            }
+        }
+        else if (type == "Btn")
+        {
+            // A viewer may draw a check box or radio button that is switched with something the signed file did not hold, so no
+            // change to its value or state is checked.
+            unchecked_.UnionWith(["V", "AP", "AS", "I"]);
+        }
+        else
+        {
+            bool changed = !(IsEmpty(before) && IsEmpty(after)) && (before is null || after is null || !ModificationAnalyzer.DeepEqual(before, after));
+            filling = changed && IsEmpty(before);
+            if (!changed)
+            {
+                unchecked_.UnionWith(["AP", "AS", "I"]);
+            }
+            else if (!IsEmpty(before) || !ShowedNothing(signed) || !Fits(type, after))
+            {
+                unchecked_.UnionWith(["V", "I"]);
+            }
+            else if (filling && !FillStaysInItsBox(signed, current))
+            {
+                unchecked_.UnionWith(["V", "AP", "AS", "I"]);
+            }
+        }
+
+        foreach (string key in free)
+        {
+            // A fill may restyle the border: the new appearance can already draw anything inside the rectangle.
+            if (annotationKeys.Contains(key) && key is not ("M" or "NM" or "CreationDate")
+                && !(key == "BS" && filling && Get(_current, current, "AP") is not null && !NeedsAppearances(signed: false)))
+            {
+                unchecked_.Add(key);
+            }
+        }
+
+        unchecked_.IntersectWith(free);
+        free.ExceptWith(unchecked_);
+
+        // Signing software locks the field it fills: where the level lets /F change, a later signature the caller trusts may add
+        // Locked and LockedContents (ISO 32000-2 Table 167) to the widget of the field it signs. Neither draws anything.
+        if (type == "Sig" && before is null && after is PdfDictionary filled && IsSignature(_current, current, filled)
+            && unchecked_.Contains("F") && OnlyLocks(signed, current) && Justifies(number, current, -1))
+        {
+            unchecked_.Remove("F");
+            free.Add("F");
+        }
+
+        return unchecked_;
+    }
+
+    private bool OnlyLocks(PdfDictionary signed, PdfDictionary current)
+    {
+        const long locks = 128 | 512;
+        long before = (long)(Number(Get(_signed, signed, "F")) ?? 0);
+        long after = (long)(Number(Get(_current, current, "F")) ?? 0);
+        return before != after && (before & ~after) == 0 && (after & ~before & ~locks) == 0;
+    }
+
+    private static bool IsEmpty(PdfObject? value) => value switch
+    {
+        null => true,
+        // A byte-order mark alone is a text string with no text (ISO 32000-2 7.9.2.2).
+        PdfString s => s.Bytes.Span is [] or [0xFE, 0xFF] or [0xFF, 0xFE] or [0xEF, 0xBB, 0xBF],
+        PdfArray a => a.Count == 0,
+        _ => false,
+    };
+
+    // A field counts as empty only when it also showed nothing: every appearance of it and of its widgets paints nothing.
+    private bool ShowedNothing(PdfDictionary field)
+    {
+        var stack = new Stack<PdfDictionary>();
+        var seen = new HashSet<PdfDictionary>();
+        stack.Push(field);
+        while (stack.Count > 0)
+        {
+            _ct.ThrowIfCancellationRequested();
+            PdfDictionary d = stack.Pop();
+            if (!seen.Add(d))
+            {
+                continue;
+            }
+
+            if (Get(_signed, d, "Kids") is PdfArray kids)
+            {
+                if ((_nodes -= kids.Count) < 0)
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < kids.Count; i++)
+                {
+                    if (DictionaryOf(_signed, kids.GetRaw(i)) is not { } kid)
+                    {
+                        return false;
+                    }
+
+                    stack.Push(kid);
+                }
+            }
+
+            // A list box shows its selection from /I also without a /V.
+            if (Get(_signed, d, "I") is PdfArray { Count: > 0 })
+            {
+                return false;
+            }
+
+            if (!PaintsNothing(_signed, d))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool PaintsNothing(PdfRevision rev, PdfDictionary d) => Get(rev, d, "AP") switch
+    {
+        null => true,
+        PdfDictionary ap => ap.Keys.All(k => Streams(rev, Get(rev, ap, k)).All(s => Passes(rev, s, AppearanceReader.Nothing))),
+        _ => false,
+    };
+
+    // /N is one stream, every other entry of /AP is a stream too, and none of them paints: a signature has no states.
+    private bool SignatureLookIsBlank(PdfRevision rev, PdfDictionary d) => Get(rev, d, "AP") switch
+    {
+        null => true,
+        PdfDictionary ap => Get(rev, ap, "N") is PdfStream
+            && ap.Keys.All(k => Get(rev, ap, k) is PdfStream s && Passes(rev, s, AppearanceReader.Nothing)),
+        _ => false,
+    };
+
+    // Whether the stream, and the forms it draws, hold only what 'allows' lets through, read the strict way.
+    private bool Passes(PdfRevision rev, PdfStream appearance, AppearanceAllows allows)
+    {
+        var streams = new Stack<PdfStream>();
+        var seen = new HashSet<PdfStream>();
+        streams.Push(appearance);
+        while (streams.Count > 0)
+        {
+            _ct.ThrowIfCancellationRequested();
+            PdfStream stream = streams.Pop();
+            if (!seen.Add(stream))
+            {
+                continue;
+            }
+
+            if (--_nodes < 0 || seen.Count > LaterContentLimits.MaxForms || Draws(rev, stream, allows) is not { } drawn)
+            {
+                return false;
+            }
+
+            foreach (PdfStream inner in drawn)
+            {
+                streams.Push(inner);
+            }
+        }
+
+        return true;
+    }
+
+    // Many widgets may share one stream, so each is read once.
+    private PdfStream[]? Draws(PdfRevision rev, PdfStream stream, AppearanceAllows allows)
+    {
+        if (stream.Reference is not { } at)
+        {
+            return Read(rev, stream, allows);
+        }
+
+        if (!_read.TryGetValue((rev, at.Number, allows), out PdfStream[]? drawn))
+        {
+            _read[(rev, at.Number, allows)] = drawn = Read(rev, stream, allows);
+        }
+
+        return drawn;
+    }
+
+    // The forms the stream draws, or null when it does not pass.
+    private PdfStream[]? Read(PdfRevision rev, PdfStream stream, AppearanceAllows allows)
+    {
+        bool trusted = (allows & AppearanceAllows.AnyWellFormed) != 0;
+        int limit = trusted ? LaterContentLimits.MaxTrustedAppearanceBytes : LaterContentLimits.MaxAppearanceBytes;
+        if (_appearanceBytes < 0 || !HasPlainData(rev, stream, allows))
+        {
+            return null;
+        }
+
+        // A stream that is too long was still decoded up to the limit.
+        ReadOnlyMemory<byte>? data = stream.DecodeAtMost(limit, _ct);
+        _appearanceBytes -= data?.Length ?? limit;
+        var forms = new List<string>();
+        var fonts = new List<string>();
+        if (data is not { } content || _appearanceBytes < 0 || !AppearanceReader.Reads(content.Span, allows, forms, fonts))
+        {
+            return null;
+        }
+
+        // A trusted signer's names are looked up by their own rule.
+        if (trusted)
+        {
+            return [];
+        }
+
+        var resources = Get(rev, stream.Dictionary, "Resources") as PdfDictionary;
+        if (!fonts.Distinct().All(name => IsPlainFont(rev, resources, name)))
+        {
+            return null;
+        }
+
+        var drawn = new List<PdfStream>();
+        foreach (string name in forms.Distinct())
+        {
+            if (drawn.Count == LaterContentLimits.MaxForms || resources is null || Get(rev, resources, "XObject") is not PdfDictionary objects
+                || Get(rev, objects, name) is not PdfStream inner || Name(rev, inner.Dictionary, "Subtype") != "Form")
+            {
+                return null;
+            }
+
+            drawn.Add(inner);
+        }
+
+        return [.. drawn];
+    }
+
+    // No data outside the file, and no filter or parameter that one viewer applies and another does not. A trusted signer's
+    // stream may use any filter of its own.
+    private static bool HasPlainData(PdfRevision rev, PdfStream stream, AppearanceAllows allows)
+    {
+        PdfDictionary d = stream.Dictionary;
+        // Some viewers draw an image that is given as an appearance.
+        if ((d.ContainsKey("Subtype") && Name(rev, d, "Subtype") != "Form") || d.ContainsKey("F") || d.ContainsKey("FFilter") || d.ContainsKey("FDecodeParms") || d.ContainsKey("DP"))
+        {
+            return false;
+        }
+
+        return (allows & AppearanceAllows.AnyWellFormed) != 0 || (!d.ContainsKey("DecodeParms") && Get(rev, d, "Filter") switch
+        {
+            null => true,
+            PdfName name => name.Value == "FlateDecode",
+            PdfArray { Count: 1 } filters => rev.Resolve(filters.GetRaw(0)) is PdfName { Value: "FlateDecode" },
+            _ => false,
+        });
+    }
+
+    // The font is in the appearance's own resources or else in the form's /DR, and is not one that draws with content (Type 3).
+    private static bool IsPlainFont(PdfRevision rev, PdfDictionary? resources, string name)
+    {
+        PdfObject? Find(PdfDictionary? from) => from is not null && Get(rev, from, "Font") is PdfDictionary fonts ? Get(rev, fonts, name) : null;
+        var form = rev.Catalog is { } catalog ? Get(rev, catalog, "AcroForm") as PdfDictionary : null;
+        PdfObject? font = Find(resources) ?? Find(form is null ? null : Get(rev, form, "DR") as PdfDictionary);
+        return font is PdfDictionary f && Name(rev, f, "Subtype") is "Type1" or "MMType1" or "TrueType" or "Type0";
+    }
+
+    // ISO 32000-2 12.5.5 fits the /BBox, after /Matrix, into /Rect. A fill's appearance must be one that no viewer draws outside
+    // the field; a field without area may only get one that paints nothing.
+    private bool FillStaysInItsBox(PdfDictionary signed, PdfDictionary current)
+    {
+        if (Get(_current, current, "AP") is not { } entry)
+        {
+            return true;
+        }
+
+        // /N is one stream and every other entry a stream too: a text or choice field has no states.
+        if (entry is not PdfDictionary ap || Get(_current, ap, "N") is not PdfStream)
+        {
+            return false;
+        }
+
+        bool area = HasArea(_signed, signed);
+        return ap.Keys.All(k => Get(_current, ap, k) is PdfStream form && IsContained(_current, form, AppearanceReader.FillLook)
+            && (area || Passes(_current, form, AppearanceReader.Nothing)));
+    }
+
+    private bool IsContained(PdfRevision rev, PdfStream form, AppearanceAllows allows)
+    {
+        static bool Small(double[] numbers) => Array.TrueForAll(numbers, static n => Math.Abs(n) <= AppearanceReader.MaxContainedNumber);
+        return Get(rev, form.Dictionary, "BBox") is { } bbox && Numbers(rev, bbox, 4) is { } b && Small(b)
+            && Math.Abs(b[2] - b[0]) >= 1 && Math.Abs(b[3] - b[1]) >= 1 // a thinner box lets some viewers draw outside it
+            && (Get(rev, form.Dictionary, "Matrix") is not { } matrix
+                || (Numbers(rev, matrix, 6) is { } m && Small(m) && (m[0] * m[3]) - (m[1] * m[2]) != 0))
+            && Passes(rev, form, allows);
+    }
+
+    private bool Fits(string? type, PdfObject? value) => value is null || type switch
+    {
+        "Tx" => value is PdfString or PdfStream,
+        "Ch" => value is PdfString || (value is PdfArray a && a.Count <= LaterContentLimits.MaxNodes
+            && Enumerable.Range(0, a.Count).All(i => _current.Resolve(a.GetRaw(i)) is PdfString)),
+        _ => false,
+    };
+
+    private bool NeedsAppearances(bool signed)
+    {
+        PdfRevision rev = signed ? _signed : _current;
+        return rev.Catalog is { } catalog && Get(rev, catalog, "AcroForm") is PdfDictionary form
+            && Get(rev, form, "NeedAppearances") is not (null or PdfBoolean { Value: false });
+    }
+
+    /// <summary>
+    /// Whether every field and widget of the signed revision, those that stand only on a page included, is a signature field
+    /// through its whole parent chain, and no FreeText annotation is without its own <c>/DA</c>: nothing there then takes text
+    /// settings from the form (ISO 32000-2 12.7.3.3), and a request to redraw the form changes nothing. False when that cannot
+    /// be read completely.
+    /// </summary>
+    public bool HasOnlySignatureFields() => SignedForm() is { Read: true, OnlySignatures: true };
+
+    /// <summary>
+    /// Whether something signed refers to a resource of this name that it does not bring along, so that adding it to the form's
+    /// default resources changes how it is drawn: an appearance, or a <c>/DA</c> where something other than a signature field may
+    /// take its text settings from one. True when that cannot be read completely.
+    /// </summary>
+    public bool SignedUses(string name) =>
+        SignedForm() is var form && (!form.Read || form.Drawn.Contains(name) || (!form.OnlySignatures && form.Settings.Contains(name)));
+
+    private (bool Read, bool OnlySignatures, HashSet<string> Settings, HashSet<string> Drawn) SignedForm()
+    {
+        if (_signedForm is { } known)
+        {
+            return known;
+        }
+
+        var settings = new HashSet<string>(StringComparer.Ordinal);
+        var drawn = new HashSet<string>(StringComparer.Ordinal);
+        bool only = true;
+        bool read;
+        try
+        {
+            read = ReadSignedForm(settings, drawn, ref only);
+        }
+        catch (PdfException e) when (e is not PdfSourceChangedException)
+        {
+            read = false;
+        }
+
+        (bool, bool, HashSet<string>, HashSet<string>) result = (read, only, settings, drawn);
+        _signedForm = result;
+        return result;
+    }
+
+    // Visits the form, every field below it and every annotation of every page. False when something cannot be read.
+    private bool ReadSignedForm(HashSet<string> settings, HashSet<string> drawn, ref bool only)
+    {
+        if (_signed.Catalog is not { } catalog || Get(_signed, catalog, "Pages") is not PdfDictionary root)
+        {
+            return false;
+        }
+
+        int left = LaterContentLimits.MaxNodes;
+        var seen = new HashSet<int>();
+        var fields = new Stack<PdfObject>();
+        var pages = new Stack<PdfObject>();
+        bool Push(Stack<PdfObject> stack, PdfObject? list)
+        {
+            if (list is null)
+            {
+                return true;
+            }
+
+            if (list is not PdfArray a || a.Count > left)
+            {
+                return false;
+            }
+
+            left -= a.Count;
+            for (int i = 0; i < a.Count; i++)
+            {
+                stack.Push(a.GetRaw(i));
+            }
+
+            return true;
+        }
+
+        // A signature field through its whole parent chain; the names its /DA and its parents' use are collected on the way.
+        bool IsSignatureField(PdfDictionary node)
+        {
+            bool found = false, other = false;
+            var chain = new HashSet<PdfDictionary>();
+            for (PdfDictionary? d = node; d is not null; d = Get(_signed, d, "Parent") as PdfDictionary)
+            {
+                if (--left < 0 || !chain.Add(d) || !CollectDefaultAppearance(d, settings))
+                {
+                    return false;
+                }
+
+                if (Get(_signed, d, "FT") is { } type)
+                {
+                    found = true;
+                    other |= type is not PdfName { Value: "Sig" };
+                }
+            }
+
+            return found && !other;
+        }
+
+        if (Get(_signed, catalog, "AcroForm") is PdfDictionary form
+            && (!CollectDefaultAppearance(form, settings) || !Push(fields, Get(_signed, form, "Fields"))))
+        {
+            return false;
+        }
+
+        while (fields.Count > 0)
+        {
+            _ct.ThrowIfCancellationRequested();
+            PdfObject raw = fields.Pop();
+            if (raw is PdfReference r && !seen.Add(r.Number))
+            {
+                continue;
+            }
+
+            if (_signed.Resolve(raw) is not PdfDictionary d)
+            {
+                return false;
+            }
+
+            only &= IsSignatureField(d);
+            if (!CollectAppearances(_signed, d, drawn) || !Push(fields, Get(_signed, d, "Kids")))
+            {
+                return false;
+            }
+        }
+
+        var visited = new HashSet<int>();
+        pages.Push(root.Reference is { } top ? top : root);
+        while (pages.Count > 0)
+        {
+            _ct.ThrowIfCancellationRequested();
+            PdfObject raw = pages.Pop();
+            if (raw is PdfReference r && !visited.Add(r.Number))
+            {
+                continue;
+            }
+
+            if (_signed.Resolve(raw) is not PdfDictionary node)
+            {
+                return false;
+            }
+
+            if (node.GetRaw("Kids") is not null)
+            {
+                if (!Push(pages, Get(_signed, node, "Kids")))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (Get(_signed, node, "Annots") is not { } list)
+            {
+                continue;
+            }
+
+            if (list is not PdfArray annots || annots.Count > left)
+            {
+                return false;
+            }
+
+            left -= annots.Count;
+            for (int i = 0; i < annots.Count; i++)
+            {
+                if (_signed.Resolve(annots.GetRaw(i)) is not PdfDictionary annot)
+                {
+                    continue;
+                }
+
+                PdfObject? subtype = Get(_signed, annot, "Subtype");
+                if (subtype is PdfName { Value: "Widget" })
+                {
+                    only &= IsSignatureField(annot);
+                }
+                else if (!CollectDefaultAppearance(annot, settings))
+                {
+                    return false;
+                }
+                else if (subtype is PdfName { Value: "FreeText" } && Get(_signed, annot, "DA") is null)
+                {
+                    only = false;
+                }
+
+                if (!CollectAppearances(_signed, annot, drawn))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private bool CollectDefaultAppearance(PdfDictionary d, HashSet<string> names) =>
+        Get(_signed, d, "DA") is not PdfString da || CollectNames(_signed, da.Bytes, null, names);
+
+    // The names the streams of /AP, and the forms, patterns and Type 3 glyphs they draw with, use without having them in their
+    // own resources.
+    private bool CollectAppearances(PdfRevision rev, PdfDictionary d, HashSet<string> names, bool wellFormed = false)
+    {
+        if (Get(rev, d, "AP") is not PdfDictionary ap)
+        {
+            return true;
+        }
+
+        var streams = new Stack<(PdfStream Stream, PdfDictionary? Resources)>();
+        void Draws(PdfStream stream) => streams.Push((stream, Get(rev, stream.Dictionary, "Resources") as PdfDictionary));
+        foreach (PdfStream stream in ap.Keys.SelectMany(state => Streams(rev, Get(rev, ap, state))))
+        {
+            Draws(stream);
+        }
+
+        var visited = new HashSet<PdfStream>();
+        while (streams.Count > 0)
+        {
+            _ct.ThrowIfCancellationRequested();
+            (PdfStream current, PdfDictionary? resources) = streams.Pop();
+            if (!visited.Add(current))
+            {
+                continue;
+            }
+
+            if (wellFormed && !Passes(rev, current, AppearanceReader.Trusted))
+            {
+                return false;
+            }
+
+            if (_nodes < 0 || visited.Count > LaterContentLimits.MaxForms || !CollectNames(rev, current.GetDecodedBytes(_ct), resources, names))
+            {
+                return false;
+            }
+
+            if (resources is null)
+            {
+                continue;
+            }
+
+            foreach (PdfStream inner in Entries(rev, resources, "XObject").OfType<PdfStream>().Where(x => Name(rev, x.Dictionary, "Subtype") == "Form")
+                .Concat(Entries(rev, resources, "Pattern").OfType<PdfStream>()))
+            {
+                Draws(inner);
+            }
+
+            foreach (PdfDictionary state in Entries(rev, resources, "ExtGState").OfType<PdfDictionary>())
+            {
+                if (Get(rev, state, "SMask") is PdfDictionary mask && Get(rev, mask, "G") is PdfStream group)
+                {
+                    Draws(group);
+                }
+            }
+
+            foreach (PdfDictionary font in Entries(rev, resources, "Font").OfType<PdfDictionary>())
+            {
+                var own = Get(rev, font, "Resources") as PdfDictionary;
+                foreach (PdfStream glyph in Entries(rev, font, "CharProcs").OfType<PdfStream>())
+                {
+                    streams.Push((glyph, own));
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static IEnumerable<PdfObject?> Entries(PdfRevision rev, PdfDictionary d, string key) =>
+        Get(rev, d, key) is PdfDictionary entries ? entries.Keys.Take(LaterContentLimits.MaxForms).Select(name => Get(rev, entries, name)) : [];
+
+    // One appearance stream, or a dictionary of one per state.
+    private static IEnumerable<PdfStream> Streams(PdfRevision rev, PdfObject? entry) => entry switch
+    {
+        PdfStream stream => [stream],
+        PdfDictionary states => states.Keys.Select(state => Get(rev, states, state)).OfType<PdfStream>(),
+        _ => [],
+    };
+
+    private bool CollectNames(PdfRevision rev, ReadOnlyMemory<byte> data, PdfDictionary? resources, HashSet<string> names)
+    {
+        if ((_nodes -= data.Length) < 0)
+        {
+            return false;
+        }
+
+        var lexer = new ContentLexer(data, LaterContentLimits.MaxDepth);
+        string? last = null;
+        while (true)
+        {
+            ContentToken token = lexer.Next(out Operand operand, out ContentOp op);
+            if (token == ContentToken.End)
+            {
+                return true;
+            }
+
+            if (token == ContentToken.Operand)
+            {
+                last = operand.Kind switch { OperandKind.Name => operand.Name, OperandKind.Number => last, _ => null };
+                continue;
+            }
+
+            string? category = op switch
+            {
+                ContentOp.TextFont => "Font",
+                ContentOp.SetExtGState => "ExtGState",
+                ContentOp.Do => "XObject",
+                ContentOp.Shading => "Shading",
+                ContentOp.FillSpaceName or ContentOp.StrokeSpaceName => "ColorSpace",
+                ContentOp.FillColorN or ContentOp.StrokeColorN => "Pattern",
+                ContentOp.BeginMarkedProps or ContentOp.MarkPointProps => "Properties",
+                _ => null,
+            };
+            if (category is not null && last is not (null or "DeviceGray" or "DeviceRGB" or "DeviceCMYK" or "Pattern")
+                && !(resources is not null && Get(rev, resources, category) is PdfDictionary own && own.ContainsKey(last)))
+            {
+                names.Add(last);
+            }
+
+            last = null;
+        }
+    }
+
+    // ---- Reading --------------------------------------------------------------------------------------------------------
+
+    private static PdfObject? Get(PdfRevision rev, PdfDictionary d, string key) => rev.Resolve(d.GetRaw(key));
+
+    private static string? Name(PdfRevision rev, PdfDictionary d, string key) => (Get(rev, d, key) as PdfName)?.Value;
+
+    private static PdfDictionary? DictionaryOf(PdfRevision rev, PdfObject raw) =>
+        rev.Resolve(raw) switch { PdfDictionary d => d, PdfStream s => s.Dictionary, _ => null };
+
+    // ISO 32000-2 12.7.4.1: field attributes are inherited through /Parent. The value comes back unresolved.
+    private static PdfObject? Inherited(PdfRevision rev, PdfDictionary d, string key)
+    {
+        PdfDictionary? current = d;
+        for (int i = 0; i < LaterContentLimits.MaxDepth && current is not null; i++)
+        {
+            if (current.GetRaw(key) is { } raw && rev.Resolve(raw) is not null)
+            {
+                return raw;
+            }
+
+            current = Get(rev, current, "Parent") as PdfDictionary;
+        }
+
+        return null;
+    }
+
+    private static string? FieldType(PdfRevision rev, PdfDictionary d) => (rev.Resolve(Inherited(rev, d, "FT")) as PdfName)?.Value;
+
+    private static double? Number(PdfObject? o) => o switch
+    {
+        PdfInteger i => i.Value,
+        PdfReal r when double.IsFinite(r.Value) => r.Value,
+        _ => null,
+    };
+
+    private static double[]? Numbers(PdfRevision rev, PdfObject o, int count)
+    {
+        if (o is not PdfArray a || a.Count != count)
+        {
+            return null;
+        }
+
+        var values = new double[count];
+        for (int i = 0; i < count; i++)
+        {
+            if (Number(rev.Resolve(a.GetRaw(i))) is not { } v)
+            {
+                return null;
+            }
+
+            values[i] = v;
+        }
+
+        return values;
+    }
+}

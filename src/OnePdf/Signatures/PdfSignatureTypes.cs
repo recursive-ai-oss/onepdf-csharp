@@ -140,10 +140,16 @@ public enum PdfSignatureCoverage
     /// <summary>The file has later revisions, and every change in them is allowed by the document's permission level.</summary>
     EarlierRevisionAllowedChanges,
 
-    /// <summary>The file has later revisions with changes the permission level or a field lock does not allow.</summary>
+    /// <summary>
+    /// The file has later revisions with changes that are not accepted: ones the permission level or a field lock does not allow, or
+    /// visible content that could not be checked (<see cref="PdfSignatureChange.IsUncheckedVisibleContent"/>).
+    /// </summary>
     EarlierRevisionDisallowedChanges,
 
-    /// <summary>The byte range is not valid, so no revision can be said to be covered.</summary>
+    /// <summary>
+    /// Nothing can be said about what is covered or what changed: the byte range is not valid, or what follows the signed bytes
+    /// could not be checked completely (the warnings say why). A signature with this result is not valid.
+    /// </summary>
     Unknown,
 }
 
@@ -193,7 +199,15 @@ public sealed record PdfSignatureLock(PdfLockAction Action, IReadOnlyList<string
 /// <param name="Category">What it is.</param>
 /// <param name="Allowed">Whether the document's permission level and the field locks allow it.</param>
 /// <param name="Description">A short, human-readable account.</param>
-public sealed record PdfSignatureChange(int ObjectNumber, PdfChangeCategory Category, bool Allowed, string Description);
+public sealed record PdfSignatureChange(int ObjectNumber, PdfChangeCategory Category, bool Allowed, string Description)
+{
+    /// <summary>
+    /// True when the change shows on a page and the check could not confirm that the page's content is still readable and unchanged.
+    /// Such a change is not allowed unless <see cref="PdfSignatureVerifyOptions.AllowUncheckedVisibleContent"/> is set, and this stays
+    /// true when the option allows it.
+    /// </summary>
+    public bool IsUncheckedVisibleContent { get; init; }
+}
 
 /// <summary>One certificate of a built chain.</summary>
 /// <param name="Certificate">The certificate (a copy owned by the result).</param>
@@ -231,8 +245,24 @@ public sealed class PdfSignatureVerifyOptions
     /// </summary>
     public bool RequireSigningKeyUsage { get; init; } = true;
 
-    /// <summary>Compare the signed revision with later ones. Default true; only costs anything when later revisions exist.</summary>
+    /// <summary>
+    /// Compare the signed revision with later ones. Default true; only costs anything when the file was changed after signing. When
+    /// false, a signature whose file was changed afterwards gets <see cref="PdfSignatureCoverage.Unknown"/> and is not valid, because
+    /// the changes were not checked; <see cref="PdfSignatureVerification.Integrity"/> and
+    /// <see cref="PdfSignatureVerification.SignatureCheck"/> still say whether the signature itself is intact.
+    /// </summary>
     public bool AnalyzeModifications { get; init; } = true;
+
+    /// <summary>
+    /// Accept changes after signing that show on a page but could not be checked (<see cref="PdfSignatureChange.IsUncheckedVisibleContent"/>).
+    /// Default false. <b>Risk:</b> anybody, without a signing key, can make such a change, and it can cover or replace what the signer
+    /// saw. Set it only when a person looks at the listed changes and the pages before relying on the result. It never accepts a change
+    /// that is not allowed, or a file whose changes could not all be read.
+    /// </summary>
+    public bool AllowUncheckedVisibleContent { get; init; }
+
+    // In place of the computed limit on loading and decoding per signature, for tests.
+    internal long? WorkBudget { get; init; }
 }
 
 /// <summary>An RFC 3161 time-stamp token found in a signature (or a document time-stamp) and what was checked on it.</summary>
@@ -352,6 +382,19 @@ public sealed class PdfSignatureVerification
     /// <summary>The objects that changed after signing, classified; empty when nothing changed or analysis was off.</summary>
     public IReadOnlyList<PdfSignatureChange> Changes { get; internal set; } = [];
 
+    /// <summary>
+    /// True when the changes after signing that are not allowed are all visible content that could not be checked
+    /// (<see cref="PdfSignatureChange.IsUncheckedVisibleContent"/>), and nothing kept the check from reading all of them. False when
+    /// there are none, including when <see cref="PdfSignatureVerifyOptions.AllowUncheckedVisibleContent"/> accepted them. It says nothing
+    /// about the signature or its certificate chain.
+    /// </summary>
+    public bool HasOnlyUncheckedVisibleContent { get; internal set; }
+
+    // What comparing the revisions loaded and decoded, and its limit.
+    internal long WorkUsed { get; set; }
+
+    internal long WorkBudget { get; set; }
+
     /// <summary>The document permission level (1 to 3) in force for this signature's revision, or null when the document is not certified.</summary>
     public int? DocMdpPermission { get; internal set; }
 
@@ -364,10 +407,19 @@ public sealed class PdfSignatureVerification
     /// (and any time-stamp is valid), and no disallowed change follows. Revocation is not required; a weak algorithm is only a
     /// warning. Use the individual properties for anything finer.
     /// </summary>
-    public bool IsValid =>
+    public bool IsValid => IsValidApartFromChanges
+        && Coverage is not (PdfSignatureCoverage.EarlierRevisionDisallowedChanges or PdfSignatureCoverage.Unknown);
+
+    internal bool IsValidApartFromChanges => ProvesSigner && (Timestamp is null || Timestamp.IsValid);
+
+    /// <summary>
+    /// What shows that a trusted key signed these bytes. An embedded time-stamp is left out: anyone can attach one, and
+    /// <see cref="ValidationTime"/> takes its time only when it is valid.
+    /// </summary>
+    internal bool ProvesSigner =>
         ByteRange == PdfByteRangeStatus.Valid && Integrity == PdfCheckStatus.Valid && SignatureCheck == PdfCheckStatus.Valid
-        && Chain == PdfChainStatus.Trusted && (KeyUsage != PdfCheckStatus.Invalid || !RequireKeyUsage) && (Timestamp is null || Timestamp.IsValid) && Revocation != PdfRevocationStatus.Revoked
-        && Coverage != PdfSignatureCoverage.EarlierRevisionDisallowedChanges;
+        && Chain == PdfChainStatus.Trusted && (KeyUsage != PdfCheckStatus.Invalid || !RequireKeyUsage)
+        && Revocation != PdfRevocationStatus.Revoked;
 }
 
 /// <summary>The verification of every signature in a document.</summary>

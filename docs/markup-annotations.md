@@ -50,15 +50,14 @@ The same input and the same calls give the same bytes, for `Save` and for `SaveI
 
 ## Signed files
 
-An incremental save keeps every signed byte. Whether `VerifySignatures` still calls an earlier signature valid depends on its
-permission level (ISO 32000-2 12.8.2.2, Table 257):
+An incremental save keeps every signed byte, but markup added to a signed file makes an earlier signature not valid for
+`VerifySignatures`: a mark over text can change what the text says.
 
-- **Approval signature (no certification):** the added markup annotations and their pop-ups are an allowed change, and the earlier
-  signature stays valid, as long as the update only appends them to the page's `/Annots`. The analyzer allows exactly Highlight,
-  StrikeOut, Underline, Squiggly and Caret annotations, and Popups whose `/Parent` is one of those new annotations. Any other change in
-  the same update (another annotation subtype, a changed existing annotation, page content) is flagged as at level 2. Table 257 attaches
-  permissions to certification, so this is the library's own conservative default.
-- **Certification at P=3** (`PdfCertificationLevel.FormFillingAndAnnotations`): allowed.
-- **Certification at P=2 or P=1:** reported as disallowed `Annotation` changes.
+- **Approval signature (no certification) or certification at P=3:** the change is visible content that couldn't be checked. It is
+  listed with `IsUncheckedVisibleContent = true`, and `PdfSignatureVerifyOptions.AllowUncheckedVisibleContent` accepts it, with the
+  risk that option carries, whether or not a later signature or time-stamp follows the markup.
+- **Certification at P=2 or P=1:** reported as disallowed `Annotation` changes, which no option accepts.
+
+See [changes after signing](signatures.md#changes-after-signing). Add markup before the first signature where you can.
 
 A full `Save` rewrites the file and drops signatures' coverage: use `SaveIncremental` on signed documents.

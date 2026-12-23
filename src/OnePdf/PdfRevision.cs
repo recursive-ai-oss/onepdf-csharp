@@ -57,6 +57,9 @@ public sealed class PdfRevision
         return o is PdfNull ? null : o;
     }
 
+    /// <summary>The object as written: one that is only a reference to another is not followed.</summary>
+    internal PdfObject GetUnresolved(int objectNumber) => _doc.ResolveObject(objectNumber, _view);
+
     /// <summary>Follows a reference as of this revision.</summary>
     public PdfObject? Resolve(PdfObject? obj)
     {

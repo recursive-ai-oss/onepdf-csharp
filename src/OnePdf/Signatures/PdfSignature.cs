@@ -284,10 +284,11 @@ public sealed partial class PdfDocument
     {
         options ??= new PdfSignatureVerifyOptions();
         var results = new List<PdfSignatureVerification>();
+        var checks = new Internal.SignatureChecks();
         foreach (PdfSignature s in GetSignatures())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            results.Add(s.Verify(options, cancellationToken));
+            results.Add(Internal.SignatureVerifier.Verify(s, options, cancellationToken, checks: checks));
         }
 
         return new PdfSignatureReport(results);

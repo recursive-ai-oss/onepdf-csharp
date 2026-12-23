@@ -1,5 +1,7 @@
+using System.Runtime.CompilerServices;
 using OnePdf.Security;
 using System.Globalization;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using OnePdf.Internal;
@@ -13,6 +15,65 @@ namespace OnePdf;
 public sealed partial class PdfDocument
 {
     private bool _signingUsed;
+
+    /// <summary>
+    /// The first <paramref name="length"/> bytes of the source opened as a document of their own, with the same password and limits:
+    /// what a signature covers, read without anything appended to it. Dispose it before this document.
+    /// </summary>
+    internal PdfDocument OpenPrefix(long length)
+    {
+        ThrowIfDisposed();
+        IPdfSource source = _source.TryGetMemory(out ReadOnlyMemory<byte> memory)
+            ? new MemorySource(memory[..(int)Math.Min(length, memory.Length)])
+            : new PrefixSource(_source, Math.Min(length, _source.Length));
+        return Create(source, _options with { AllowEditing = false, Strict = false });
+    }
+
+    private StrongBox<string?>? _leftoverVersion;
+
+    /// <summary>Why a viewer that rebuilds the file could show another version of an object, or null. Searched once per document.</summary>
+    internal string? FindLeftoverVersion(CancellationToken ct) => (_leftoverVersion ??= new(LeftoverVersionSearch.Find(this, ct))).Value;
+
+    /// <summary>How far the offsets in the cross-reference data are shifted from the start of the file.</summary>
+    internal long XrefBias => _bias;
+
+    /// <summary>The highest object number any cross-reference section has in use.</summary>
+    internal long HighestObjectNumber => _merged!.Where(static e => e.Value.Type != 0).Select(static e => (long)e.Key).DefaultIfEmpty(0).Max();
+
+    /// <summary>The object numbers that are in use.</summary>
+    internal IEnumerable<int> NumbersInUse => _merged!.Where(static e => e.Value.Type != 0).Select(static e => e.Key);
+
+    /// <summary>The entry the newest section listing <paramref name="number"/> has for it.</summary>
+    internal XrefEntry? XrefEntryOf(int number) => _merged!.TryGetValue(number, out XrefEntry e) ? e : null;
+
+    /// <summary>The stream object whose header is at this place in the file, whatever the cross-reference data says.</summary>
+    internal PdfStream? ParseStreamAt(long position, int number) => ParseIndirectAt(position, number, _resolvers[0], null)?.Object as PdfStream;
+
+    // Borrows the source: disposing this leaves it open.
+    private sealed class PrefixSource(IPdfSource inner, long length) : IPdfSource
+    {
+        public long Length => length;
+
+        public int Read(long position, Span<byte> destination) =>
+            position < 0 || position >= length ? 0 : inner.Read(position, destination[..(int)Math.Min(destination.Length, length - position)]);
+
+        public ValueTask<int> ReadAsync(long position, Memory<byte> destination, CancellationToken cancellationToken) =>
+            position < 0 || position >= length
+                ? new(0)
+                : inner.ReadAsync(position, destination[..(int)Math.Min(destination.Length, length - position)], cancellationToken);
+
+        public bool TryGetMemory(out ReadOnlyMemory<byte> memory)
+        {
+            memory = default;
+            return false;
+        }
+
+        public void EnsureUnchanged() => inner.EnsureUnchanged();
+
+        public void Dispose()
+        {
+        }
+    }
 
     /// <summary>The placeholder for <c>/ByteRange</c> as the writer emits it: three ten-digit numbers that are replaced in place.</summary>
     private const string ByteRangePlaceholder = "/ByteRange[ 0 9999999999 9999999999 9999999999]";

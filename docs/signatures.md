@@ -1,8 +1,5 @@
 # Signatures: verifying, signing, two-phase signing and the signed bytes
 
-> [!WARNING]
-> **Don't rely on `IsValid` for PDFs you receive.** In versions 1.4.0 to 1.28.0, it can be true for a PDF that was changed after it was signed. Until a fixed version is out, check PDFs from other people with another tool. Signing PDFs is not affected.
-
 OnePDF reads the signatures in a PDF as data, checks them, and writes new ones. It never runs anything in the file and never touches a
 network: no certificate downloads, no OCSP or CRL fetches, no time-stamp requests (the time-stamp authority and any remote signer are
 reached only through callbacks you supply). Verification is on demand; opening a document does no signature work.
@@ -28,7 +25,7 @@ reached only through callbacks you supply). Verification is on demand; opening a
 ### What is checked
 
 Each check has its own result; `IsValid` is true only when the byte range is valid, the digest matches, the signature verifies, the chain is
-`Trusted` at the validation time, any time-stamp is valid (its imprint and signature check out and its authority chain is `Trusted` at the token's time), revocation is not `Revoked`, and no disallowed change follows. A weak algorithm and
+`Trusted` at the validation time, any time-stamp is valid (its imprint and signature check out and its authority chain is `Trusted` at the token's time), revocation is not `Revoked`, and nothing after the signature makes the result not valid (see [changes after signing](#changes-after-signing)). A weak algorithm and
 unchecked revocation are warnings, not failures.
 
 | Result | Meaning |
@@ -77,47 +74,154 @@ Without it the result says revocation was not checked. Revocation data embedded 
 
 ### Changes after signing
 
-The file is compared as revisions. For a signature covering revision *r*, every object written by later revisions is compared with its state
-in *r* (structural equality, so rewriting an object unchanged is not a change). The rules are advisory; a viewer may be stricter.
+What stays allowed after signing:
 
-- **Level.** The `/P` of the DocMDP transform of the certifying signature (`/Perms /DocMDP` in revision *r*): 1 no changes, 2 form fill and
-  signing, 3 also annotations. A field lock's `/P` can lower it. With no certification the level is taken as **2**: form fill and signing pass,
-  everything else is flagged, with one exception for approval signatures (next item).
-- **Always allowed:** `/DSS` validation data; document time-stamps; cross-reference and object-stream objects; a changed document information
-  dictionary or catalog `/Metadata` (reported as `Other`, allowed).
-- **Level 2:** a field's `/V`, `/AP`, `/AS`, `/I`; adding fields to `/AcroForm` and widgets to a page's `/Annots`; adding a signature.
-  Adding a signature is judged by its shape, not by which objects it touches. Allowed: the new signature field and widget (with its
-  appearance stream and resources), the signature dictionary, an empty signature field gaining `/V` (and its `/Lock`), `/SigFlags` bits
-  set, `/DR` that only gains resources, and an append at the end of the page's `/Annots` and of the form's `/Fields`. The lists may be
-  absent, direct or indirect arrays before and after, and the form may be created by the update. Flagged: an entry removed, replaced or
-  reordered in either list, an existing object appended to `/Annots`, a non-widget annotation appended (level 3), `/SigFlags` cleared,
-  `/DR` entries changed or removed, any other key of the page, the form or the catalog. A signature widget with an appearance is permitted
-  at every level above 1, even when it draws over the page; that is the specification's rule, so it is listed (`FormFieldValue`,
-  allowed), not rejected.
-- **Level 3:** also adding, removing and changing other annotations.
-- **Approval signatures and text markup.** A signature with no DocMDP (no certification) also allows a revision that only appends new
-  Highlight, StrikeOut, Underline, Squiggly or Caret annotations, plus Popup annotations whose `/Parent` is one of those new annotations,
-  to a page's `/Annots` (with their appearance streams; category `Annotation`, allowed). ISO 32000-2 12.8.2.2 and Table 257 set the
-  permitted changes through certification and an approval signature carries none, so this limit is the library's own conservative
-  default. Every other annotation subtype (FreeText, Stamp, Ink, Link, Widget, Square, ...), a Popup whose parent is an existing
-  annotation, an existing annotation appended or changed, and any other change are judged as at level 2. Certified documents are
-  unaffected: P=1 and P=2 flag added markup, P=3 allows it. Field locks apply as before.
-- **Field locks:** a `/Lock` dictionary on a signature field, or a FieldMDP transform in the signature's `/Reference`, of this or an earlier
-  signature: `All`, `Include` or `Exclude` with field names. A change to a locked field is not allowed whatever the level.
-- **Everything else** is not allowed: page content and resources, the page tree, other catalog entries, deleted objects.
+- further signatures that show nothing, or whose signer the caller trusts;
+- time-stamps that show nothing, and validation data;
+- the document's information, such as its title and dates;
+- filling in text and list fields that were empty and showed nothing when the document was signed (ticking a check box or choosing a
+  radio button isn't covered);
+- additions that show nothing, such as an empty form field without a box.
+
+The signer's own permissions can narrow this further. Anything else that could change what a page shows makes the result not valid: it
+isn't allowed, or it couldn't be checked. That includes comments, highlights and other markup. Anyone can fill in an empty field, and a
+trusted later signer can cover page content. Some tools change more than the value when they fill in a form; that can make the result
+not valid.
+
+The rules are the library's own, and a viewer may judge a file differently. Don't take a valid result as proof that no viewer can show
+anything but what was signed.
+
+#### Results
+
+| Result | `Coverage` | What tells it apart | `IsValid` |
+|---|---|---|---|
+| Nothing follows the signed bytes | `WholeDocument` | | can be true |
+| Later changes, all allowed | `EarlierRevisionAllowedChanges` | every entry of `Changes` has `Allowed = true` | can be true |
+| A change that isn't allowed | `EarlierRevisionDisallowedChanges` | a change with `Allowed = false` and `IsUncheckedVisibleContent = false` | false |
+| Visible content that couldn't be checked | `EarlierRevisionDisallowedChanges` | changes with `IsUncheckedVisibleContent = true`; `HasOnlyUncheckedVisibleContent` is true when nothing else stands against the changes | false |
+| Unknown | `Unknown` | the check couldn't account for all bytes, readers may resolve the file differently, or the analysis stopped early; a warning says which | false |
+
+If several apply, "not allowed" comes before "couldn't be checked", and both before "unknown". All changes stay listed, and all warnings
+stay. `IsValid` also needs every other check in the table above to pass.
+
+**The option `AllowUncheckedVisibleContent`** (off by default) turns "couldn't be checked" back into allowed, for callers who show the
+listed changes to a person. The changes keep `IsUncheckedVisibleContent = true`. It never accepts a change that isn't allowed, or a file
+whose changes couldn't all be read. **The risk:** anybody, without a signing key, can make such a change, and it can cover or replace
+what the signer saw. Turn it on only when a person looks at the listed changes and at the pages before relying on the result.
+
+Set `AnalyzeModifications = false` to skip the comparison: a file that was changed after signing then gets `Unknown`, so it is not
+valid. `Integrity` and `SignatureCheck` still say whether the signature itself is intact.
+
+#### What to know before relying on a valid result
+
+- **Anyone can fill in an empty field**, without a key. The fill can put anything inside that field's box, however large the box is, and
+  it replaces the field's own background and border.
+- **A later signer you trust** can cover page content with the appearance of their signature.
+- **Put all signature fields into the document before the first signature.** An empty signature field with a visible box that is added
+  later makes the earlier signature not valid.
+
+#### How the check works
+
+**Unchanged means written exactly as before:** the same tokens, byte for byte, apart from the white space between them, and the same
+stream data. A comment counts as a difference. The order of the keys in a dictionary is free, the order of an array counts, and in
+encrypted files strings are compared after decryption. In an object that may change (the catalog, a page whose `/Annots` grows, a
+filled field, the form) every entry that isn't an allowed change must be written as before. The same value written differently is not
+allowed, except in the document information dictionary.
+
+Two comparisons are made, and whatever either of them refuses is refused:
+
+1. **What was written.** Every object written by later revisions is compared with its state in the signed revision (writing an object
+   again, unchanged, is not a change).
+2. **What the document resolves to.** The signed bytes are opened as a document of their own, and it is walked side by side with the
+   current one from the catalog and the encryption dictionary. What an object is follows from where the signed document reaches it,
+   never from what a later update says about it. An object reached in several places is judged in each. Page content, resources, the
+   page tree and anything else not named below must resolve to the same values and stream data, whether or not an update lists the
+   objects in its cross-reference data.
+
+**What follows the signed bytes must read one way only.** Readers repair, search and guess differently, so everything after the signed
+range is read a second time with no tolerance. It must be a chain of complete incremental updates: indirect objects, a cross-reference
+table or stream that lists exactly those objects where they lie, `startxref`, its exact offset and `%%EOF`, with `/Prev` naming the
+section before. Only white space and short comments may lie between, and the last `startxref` must be within the last 1,024 bytes of the
+file. Among the things that give `Unknown`: a key written twice in a dictionary with different values, an object defined twice with
+different bytes or not listed, a wrong `/Length`, a missing `endobj`, a `/Size` below the object numbers, a changed generation number,
+an object that is only a reference to another, a number that isn't plainly written or is longer than 32 bytes, a hybrid `/XRefStm`, and a later trailer that
+changes `/Root`, `/Encrypt` or an encrypted file's identifier.
+
+**A viewer that rebuilds the file** ignores the cross-reference tables and collects objects itself. So once any byte follows the signed
+part, the whole file is searched for other definitions of the objects in use; a second, different one gives `Unknown`. So does an
+object stream that can't be decoded or is larger than the search reads (32 MiB decoded, far beyond what PDF writers produce). Blanks and NUL
+bytes alone after the signed part, within the 1,024 bytes, don't start the search.
+
+An honest file that needs tolerance in any of these places gets `Unknown` too. A document time-stamp counts as one only when a signature
+field holds it and its digest and signature match the bytes it covers.
+
+#### Permission level and locks
+
+The level is the `/P` of the DocMDP transform of the certifying signature (`/Perms /DocMDP` in the signed revision): 1 no changes, 2
+form filling and signing, 3 also annotations. A field lock's `/P` can lower it. With no certification the level is taken as 2.
+
+- **At every level:** `/DSS` validation data; document time-stamps that show nothing; the document information dictionary; a catalog
+  `/Metadata` entry that names a new stream. A rewritten metadata stream that was signed is **not allowed**, although some tools rewrite
+  it on every save.
+- **Level 2:** also filling in empty text and list fields, adding further signatures, and adding form fields that show nothing.
+- **Level 3:** also adding annotations that show nothing, removing ones that showed nothing, and changing an annotation's `/M`, `/NM`
+  or `/CreationDate`. Any other added or changed annotation couldn't be checked.
+- **Field locks:** a `/Lock` dictionary on a signature field, or a FieldMDP transform in the signature's `/Reference`, of this or an
+  earlier signature: `All`, `Include` or `Exclude` with field names. A change to a locked field is not allowed whatever the level.
+
+#### What counts as showing nothing
+
+Viewers draw annotations and fields that have no appearance from their other entries, so a missing appearance is not enough. A new
+form field shows nothing when its rectangle has no area, it has no appearance, and it has no value or other entry that a viewer would
+draw from. A new signature field, signature or time-stamp shows nothing when its rectangle has no area and its appearance, if it has
+one, paints nothing. Of other annotations only a Link without a border and a closed Popup, both without an appearance, show nothing. An added annotation with an action other than one plain URI or GoTo, or a reply to
+another annotation, couldn't be checked, and so couldn't an annotation or widget that existed before and is listed once more.
+
+Highlight, underline, strike-out, squiggly, caret and all other markup added after signing couldn't be checked. See
+[markup-annotations.md](markup-annotations.md).
+
+#### Further signatures
+
+A signature that shows nothing is allowed. A visible one is allowed and listed when its cryptography is valid, it chains to one of your
+trust anchors, it covers the update that adds its appearance, and that appearance brings along every resource it names. Key usage and
+revocation count as your options say; a broken embedded time-stamp doesn't count against it. The check judges only that signature's
+cryptography and chain, not the changes made after it. A visible document time-stamp couldn't be checked.
+
+Without trust anchors (or `UseSystemTrustStore`) no later signer is trusted, so a file with a later visible signature is not valid.
+
+#### Appearances
+
+Appearances that have to paint nothing, and those a form fill brings, are read strictly: an unfiltered or
+Flate-compressed form of up to 1 MiB decoded. Anything the check doesn't know couldn't be checked.
+
+#### Form fields
+
+- **Filling in** is allowed for a field that had no value and showed nothing when signed: its appearances paint nothing (a field whose
+  signed appearance draws a background or border couldn't be checked) and a list box has no selection. The new appearance may hold
+  only what ordinary form tools write (text, paths and colours, no images or other objects) and must stay in the field's box. A later
+  update may correct the value again.
+- **Check boxes and radio buttons:** any change to the value or state (`/V`, `/AS`) after signing couldn't be checked.
+- **Changing a value that was already there**, or an appearance without the value, couldn't be checked.
+- **Not allowed:** changing a read-only field, a push button's appearance, or an unsigned signature field's appearance.
+- **The form itself:** `/SigFlags` may gain bits and `/DR` may gain resources, unless something signed uses the new name without
+  bringing it along. A changed `/DA`, `/Q` or existing `/DR` entry makes the result not valid. Setting `/NeedAppearances` to false is allowed;
+  setting it to true, or adding a `/DA` or `/Q`, is allowed only if the signed form has no fields other than signature fields. Some
+  form libraries set `/NeedAppearances` by default: turn that off when filling a signed file.
+- Entries removed, replaced or reordered in a page's `/Annots` or the form's `/Fields` are refused, apart from removing entries that
+  showed nothing where the level allows it.
 
 New objects take the category of the changed object that refers to them. Each `PdfSignatureChange` has the object number, a
-`PdfChangeCategory` (`FormFieldValue`, `NewSignature`, `Annotation`, `PageContent`, `ValidationData`, `Other`), whether it is allowed and a
-reason. `Coverage` is `WholeDocument` (nothing follows), `EarlierRevisionAllowedChanges`, `EarlierRevisionDisallowedChanges`, or `Unknown`
-(the byte range is not valid). Set `AnalyzeModifications = false` to skip the comparison.
+`PdfChangeCategory` (`FormFieldValue`, `NewSignature`, `Annotation`, `PageContent`, `ValidationData`, `Other`), whether it is allowed,
+whether it is unchecked visible content, and a reason.
 
 ### Known attacks and what the result says
 
 The published attacks on PDF signature validation (universal signature forgery, incremental saving, signature wrapping, shadow and
-certification attacks) are each reproduced by a crafted file in `tests/OnePdf.Tests/Signatures/AttackTests.cs`. **Detected** means
-`IsValid` is false. **Advisory** means the permission level of the document lets the change through, so `IsValid` stays true and the
-change is listed in `Changes` (with its category and `Allowed = true`); callers who show a document as "signed and unchanged" should
-show those entries.
+certification attacks) are reproduced by crafted files in `tests/OnePdf.Tests/Signatures/`. **Detected** means `IsValid` is false.
+**Advisory** means the permission level of the document lets the change through, so `IsValid` stays true and the change is listed in
+`Changes` (with its category and `Allowed = true`); callers who show a document as "signed and unchanged" should show those entries.
+**Not checked** means `IsValid` is false with `IsUncheckedVisibleContent` set, unless you turn `AllowUncheckedVisibleContent` on.
+The tables cover the variants tested; they are not a claim that every trick is caught.
 
 | Class | Variants tested | Outcome |
 |---|---|---|
@@ -125,10 +229,10 @@ show those entries.
 | Incremental saving | rewritten content, page, page tree, catalog, font; objects appended after `%%EOF` with no table, with a trailer only, or with a bad `startxref`; a trailer that points at a new catalog; an update stretched into the signed range; a rewritten signature dictionary or catalog to lower the certification | Detected. Data after the last `%%EOF` is reported as an unsigned change; a later `/Root` that differs from the signed one is a disallowed change |
 | Signature wrapping | second range starting early or inside the first, extra objects or a new table hidden in the excluded area, range moved past them, wrong lengths, more than one gap | Detected: the gap must be exactly the `/Contents` string and the range must end at a revision boundary |
 | Shadow: hide and replace | page content, page objects, font replaced by an update; xref switching to a second definition prepared before signing | Detected |
-| Shadow: form values | a field's value or appearance replaced, or pointed at a prepared appearance stream, under P=2 or 3 | **Advisory**: allowed by the level and listed as `FormFieldValue`. Detected under P=1 |
-| Evil annotation | annotation added under P=1 or 2 | Detected. Under P=3 **advisory**: listed as `Annotation`, allowed |
-| Evil annotation as a form widget | a widget with an appearance added under P=2 | **Advisory**: a new form field is a permitted change at level 2, listed as `FormFieldValue`. Detected under P=1 |
-| Sneaky signature | an unsigned signature field with an appearance added under P=2; a signature added under P=1 | The field is **advisory** at P=2 and detected at P=1; the added signature is detected at P=1 |
+| Shadow: form values | a field's value or appearance replaced, or pointed at a prepared appearance stream | A field that already showed something: not checked at P=2 or 3, detected at P=1. Filling an empty field: **advisory** at P=2 or 3 |
+| Evil annotation | annotation added that shows on the page | Detected at P=1 and 2; not checked at P=3 |
+| Evil annotation as a form widget | a widget with an appearance added | Detected at P=1; not checked at P=2 |
+| Sneaky signature | an unsigned signature field with an appearance added; a signature added under P=1 | The field is not checked at P=2 and detected at P=1; the added signature is detected at P=1 |
 | Certificate | untrusted root, expired signer at the validation time, key usage without `digitalSignature`/`nonRepudiation`, extended key usage for TLS or time-stamping only, a time-stamp signed by a certificate without the time-stamping purpose | Detected (`Chain`, `KeyUsage`, `Timestamp`) |
 
 `RequireSigningKeyUsage` (default true) makes a certificate that may not sign documents fail `IsValid`; with it off the problem is still
@@ -141,7 +245,8 @@ shows no signatures (the report says so and is never "all valid"); and a field w
 ### Limits
 
 A signature value larger than the file cannot occur; the excluded area is capped by `PdfLimits.MaxMetadataBytes`; object comparison is capped
-at 2^18 nodes per object and 2^20 changed objects. Cancellation is checked while the byte ranges are hashed and between signatures.
+at 2^18 nodes per object and 2^20 changed objects, and the walk of the two documents in proportion to the file size; reaching a
+cap never gives an accepted result. More than 1 GiB after the signed bytes, or a changed file larger than 1 GiB, gives `Unknown`. Cancellation is checked while the byte ranges are hashed and between signatures.
 
 ### Not done in verification
 

@@ -12,7 +12,7 @@ namespace OnePdf.Internal;
 /// </summary>
 internal static class SignatureVerifier
 {
-    public static PdfSignatureVerification Verify(PdfSignature sig, PdfSignatureVerifyOptions options, CancellationToken ct)
+    public static PdfSignatureVerification Verify(PdfSignature sig, PdfSignatureVerifyOptions options, CancellationToken ct, bool compareRevisions = true, SignatureChecks? checks = null)
     {
         PdfCryptoProvider.RequirePublicKey();
         var v = new PdfSignatureVerification(sig) { RequireKeyUsage = options.RequireSigningKeyUsage };
@@ -92,18 +92,26 @@ internal static class SignatureVerifier
             warnings.Add("Revocation was not checked: no revocation data was supplied, and OnePDF never fetches any.");
         }
 
-        if (options.AnalyzeModifications)
+        if (!compareRevisions)
         {
-            ModificationAnalyzer.Analyze(sig, v, warnings, ct);
+            v.Coverage = PdfSignatureCoverage.Unknown;
+        }
+        else if (options.AnalyzeModifications)
+        {
+            ModificationAnalyzer.Analyze(sig, v, warnings, options, checks ?? new SignatureChecks(), ct);
+        }
+        else if (br.Status != PdfByteRangeStatus.Valid)
+        {
+            v.Coverage = PdfSignatureCoverage.Unknown;
+        }
+        else if (sig.HasLaterRevisions || ModificationAnalyzer.HasNonWhitespace(sig.Document, br.SecondStart + br.SecondLength, sig.Document.FileLength, ct))
+        {
+            v.Coverage = PdfSignatureCoverage.Unknown;
+            warnings.Add("The file was changed after this signature, and the changes were not checked because AnalyzeModifications is off.");
         }
         else
         {
-            v.Coverage = br.Status != PdfByteRangeStatus.Valid ? PdfSignatureCoverage.Unknown
-                : sig.HasLaterRevisions ? PdfSignatureCoverage.EarlierRevisionAllowedChanges : PdfSignatureCoverage.WholeDocument;
-            if (sig.HasLaterRevisions)
-            {
-                warnings.Add("The file has revisions after this signature; they were not analysed.");
-            }
+            v.Coverage = PdfSignatureCoverage.WholeDocument;
         }
 
         v.Warnings = warnings;

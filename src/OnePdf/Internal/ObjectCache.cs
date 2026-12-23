@@ -25,10 +25,11 @@ internal sealed class ObjectCache
     private Node? _head;
     private Node? _tail;
     private long _bytes;
+    private Node? _large; // The one entry kept although it alone is over the budget.
 
     public ObjectCache(long budgetBytes) => _budget = budgetBytes;
 
-    public object GetOrLoad<TState>(long key, TState state, Func<TState, (object Value, long Size)> load)
+    public object GetOrLoad<TState>(long key, TState state, Func<TState, (object Value, long Size)> load, bool keepLarge = false)
     {
         Node node;
         lock (_gate)
@@ -81,9 +82,23 @@ internal sealed class ObjectCache
                         return value; // another node took over the key; leave it be
                     }
 
-                    PushFront(node);
-                    _bytes += size;
-                    Evict();
+                    if (keepLarge && size > _budget)
+                    {
+                        // What is read from it would push it out again, and the next read would load it anew: it stays, outside
+                        // the budget, until another one takes its place.
+                        if (_large is { } old && _map.TryGetValue(old.Key, out Node? held) && ReferenceEquals(held, old))
+                        {
+                            _map.Remove(old.Key);
+                        }
+
+                        _large = node;
+                    }
+                    else
+                    {
+                        PushFront(node);
+                        _bytes += size;
+                        Evict();
+                    }
                 }
 
                 ok = true;
