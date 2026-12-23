@@ -83,7 +83,7 @@ internal static class SourceSpelling
             return 0;
         }
 
-        Objects.AddOrUpdate(number, text.ToArray());
+        Objects.Add(number, text.ToArray());
         return 64 + length;
     }
 
@@ -166,7 +166,7 @@ internal static class SourceSpelling
                 return 0;
             }
 
-            Objects.AddOrUpdate(value, text.ToArray());
+            Objects.Add(value, text.ToArray());
             return 64 + length;
         }
         finally
@@ -353,7 +353,7 @@ internal static class SourceSpelling
 
         // A new instance: the one passed in may be shared by every other use of the name.
         string own = new(name.AsSpan());
-        Names.AddOrUpdate(own, text);
+        Names.Add(own, text);
         memory += 64 + length + (2 * own.Length);
         return own;
     }
@@ -383,7 +383,7 @@ internal static class SourceSpelling
         to.OwnerPlusOne = from is PdfInteger or PdfReal or PdfString ? from.OwnerPlusOne : 0;
         if ((to.OwnerPlusOne & Verbatim) != 0 && Objects.TryGetValue(from, out byte[]? text))
         {
-            Objects.AddOrUpdate(to, text);
+            Objects.Add(to, text);
         }
 
         return to;
