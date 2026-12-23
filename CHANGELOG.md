@@ -4,6 +4,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.28.3] - 2026-12-23
+
+### Fixed
+
+- **Some fax-compressed images were decoded wrongly.** `CCITTFaxDecode` data in Group 3 (`/K` 0 or more) with fill bits before its end-of-line codes came out with wrong rows unless the file also set `/EndOfLine true`. Fill bits are now accepted before any end-of-line code, as ITU-T T.4 and ISO 32000-2 7.4.6 allow. Zero bytes after the last row no longer cause a warning about damaged data or a wrong last row. All earlier versions are affected.
+
 ## [1.28.2] - 2026-12-23
 
 ### Security
@@ -629,6 +635,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.28.3]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.3
 [1.28.2]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.2
 [1.28.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.1
 [1.28.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.0
