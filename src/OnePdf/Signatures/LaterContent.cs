@@ -52,7 +52,7 @@ internal sealed class LaterContent
     private readonly Dictionary<int, int> _verified = [];
     private readonly SortedSet<int> _rejected = [];
     private readonly Dictionary<int, Dictionary<int, int>> _firstListed = []; // Per page (-1: the field list): object, revision.
-    private (bool Read, bool OnlySignatures, HashSet<string> Settings, HashSet<string> Drawn)? _signedForm;
+    private (bool Read, bool OnlySignatures, bool UsesDefaults, HashSet<string> Settings, HashSet<string> Drawn)? _signedForm;
     private readonly Dictionary<(PdfRevision, int, AppearanceAllows), PdfStream[]?> _read = []; // Per stream: what it draws, or null.
     private long _appearanceBytes; // What may still be decoded to judge appearances.
     private long _nodes;
@@ -911,7 +911,37 @@ internal sealed class LaterContent
     public bool SignedUses(string name) =>
         SignedForm() is var form && (!form.Read || form.Drawn.Contains(name) || (!form.OnlySignatures && form.Settings.Contains(name)));
 
-    private (bool Read, bool OnlySignatures, HashSet<string> Settings, HashSet<string> Drawn) SignedForm()
+    /// <summary>
+    /// Whether the signed revision has a field that may use the form's default resources (ISO 32000-2 12.7.4.3). True when that
+    /// cannot be read completely.
+    /// </summary>
+    public bool SignedMayUseDefaultResources() => SignedForm() is not { Read: true, UsesDefaults: false };
+
+    // The one test of that, for a widget of a field that is not a signature field: it has a box, and either the form asks for
+    // new appearances or the widget has none stored for what it shows. A widget that keeps its size or direction on the page
+    // (NoZoom, NoRotate: ISO 32000-2 Table 167) has a box whatever its rectangle says.
+    private bool MayUseDefaultResources(PdfDictionary widget) =>
+        (HasArea(_signed, widget) || ((long)(Number(Get(_signed, widget, "F")) ?? 0) & (8 | 16)) != 0)
+        && (NeedsAppearances(signed: true) || !HasStoredAppearance(widget));
+
+    // A normal appearance that is one stream, or states of which the current one is stored. The state Off is commonly left out.
+    private bool HasStoredAppearance(PdfDictionary widget)
+    {
+        if (Get(_signed, widget, "AP") is not PdfDictionary ap)
+        {
+            return false;
+        }
+
+        return Get(_signed, ap, "N") switch
+        {
+            PdfStream => true,
+            PdfDictionary states => states.Count > 0 && Name(_signed, widget, "AS") is { } state
+                && (state == "Off" || Get(_signed, states, state) is PdfStream),
+            _ => false,
+        };
+    }
+
+    private (bool Read, bool OnlySignatures, bool UsesDefaults, HashSet<string> Settings, HashSet<string> Drawn) SignedForm()
     {
         if (_signedForm is { } known)
         {
@@ -921,23 +951,24 @@ internal sealed class LaterContent
         var settings = new HashSet<string>(StringComparer.Ordinal);
         var drawn = new HashSet<string>(StringComparer.Ordinal);
         bool only = true;
+        bool usesDefaults = false;
         bool read;
         try
         {
-            read = ReadSignedForm(settings, drawn, ref only);
+            read = ReadSignedForm(settings, drawn, ref only, ref usesDefaults);
         }
         catch (PdfException e) when (e is not PdfSourceChangedException)
         {
             read = false;
         }
 
-        (bool, bool, HashSet<string>, HashSet<string>) result = (read, only, settings, drawn);
+        (bool, bool, bool, HashSet<string>, HashSet<string>) result = (read, only, usesDefaults, settings, drawn);
         _signedForm = result;
         return result;
     }
 
     // Visits the form, every field below it and every annotation of every page. False when something cannot be read.
-    private bool ReadSignedForm(HashSet<string> settings, HashSet<string> drawn, ref bool only)
+    private bool ReadSignedForm(HashSet<string> settings, HashSet<string> drawn, ref bool only, ref bool usesDefaults)
     {
         if (_signed.Catalog is not { } catalog || Get(_signed, catalog, "Pages") is not PdfDictionary root)
         {
@@ -1011,7 +1042,15 @@ internal sealed class LaterContent
                 return false;
             }
 
-            only &= IsSignatureField(d);
+            bool signatureField = IsSignatureField(d);
+            only &= signatureField;
+
+            // A node that only groups other fields, or has no widget at all, has nothing on a page.
+            if (!signatureField && (d.GetRaw("Subtype") is not null || d.GetRaw("Rect") is not null))
+            {
+                usesDefaults |= MayUseDefaultResources(d);
+            }
+
             if (!CollectAppearances(_signed, d, drawn) || !Push(fields, Get(_signed, d, "Kids")))
             {
                 return false;
@@ -1065,7 +1104,9 @@ internal sealed class LaterContent
                 PdfObject? subtype = Get(_signed, annot, "Subtype");
                 if (subtype is PdfName { Value: "Widget" })
                 {
-                    only &= IsSignatureField(annot);
+                    bool signatureField = IsSignatureField(annot);
+                    only &= signatureField;
+                    usesDefaults |= !signatureField && MayUseDefaultResources(annot);
                 }
                 else if (!CollectDefaultAppearance(annot, settings))
                 {

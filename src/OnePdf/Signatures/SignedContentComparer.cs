@@ -601,7 +601,7 @@ internal sealed class SignedContentComparer
             {
                 Report(item, "the form definition");
             }
-            else if (_level >= 2 && ChangesSignedDrawing(b))
+            else if ((_level >= 2 && ChangesSignedDrawing(b)) || AddsUsableResources(null, b.GetRaw("DR")))
             {
                 Report(item with { Unchecked = true }, "the form definition");
             }
@@ -682,6 +682,13 @@ private static bool IsSet(PdfObject? flag) => flag is not (null or PdfBoolean { 
     {
         var a = _signed.Resolve(x) as PdfDictionary;
         var b = _current.Resolve(y) as PdfDictionary;
+
+        // Not only where the form may grow: a document time-stamp's own update gets the same answer. A refusal still stands.
+        if (AddsUsableResources(x, y))
+        {
+            Report(form with { Unchecked = true }, "the form's default resources");
+        }
+
         if (a is null && b is not null && mayGrow)
         {
             a = new PdfDictionary(null);
@@ -724,6 +731,41 @@ private static bool IsSet(PdfObject? flag) => flag is not (null or PdfBoolean { 
                 Push(a.GetRaw(category), b.GetRaw(category), Mode.Shown, PdfChangeCategory.Other, form, soft: true);
             }
         }
+    }
+
+    // Whether the default resources gain anything (the first dictionary, a category or a name) while a signed field may use
+    // them.
+    private bool AddsUsableResources(PdfObject? signed, PdfObject? current) =>
+        AddsResources(signed, current) && _later.SignedMayUseDefaultResources();
+
+    private bool AddsResources(PdfObject? signed, PdfObject? current)
+    {
+        if (_current.Resolve(current) is not PdfDictionary now)
+        {
+            return false;
+        }
+
+        if (_signed.Resolve(signed) is not PdfDictionary had)
+        {
+            return true;
+        }
+
+        foreach (string category in now.Keys)
+        {
+            if (_current.Resolve(now.GetRaw(category)) is not { } added || added is PdfNull)
+            {
+                continue;
+            }
+
+            PdfObject? old = _signed.Resolve(had.GetRaw(category));
+            if (old is null or PdfNull
+                || (added is PdfDictionary names && old is PdfDictionary oldNames && names.Keys.Any(n => oldNames.GetRaw(n) is null)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ---- What the signed revision's pages and form own ------------------------------------------------------------------

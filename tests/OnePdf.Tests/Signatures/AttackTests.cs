@@ -768,12 +768,13 @@ public class AttackTests
     }
 
     [Fact]
-    public void SigAppendWithTheFormOnlyGrowingIsAllowed()
+    public void SigAppendThatAddsAResourceIsNotCheckedWhenSignedFieldsHaveNoAppearance()
     {
         string form = FormWith.Replace("{0}", "4 0 R 8 0 R 9 0 R 10 0 R 12 0 R", StringComparison.Ordinal).Replace("/Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "/Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> /Extra << /Type /Font /Subtype /Type1 /BaseFont /Courier >>", StringComparison.Ordinal);
         byte[] file = AppendUpdate(Certified(2, WithAppearanceObject()), new Dictionary<int, string> { [3] = PageWith("4 0 R 8 0 R 9 0 R 10 0 R 12 0 R"), [5] = form, [12] = EmptySignatureField });
         PdfSignatureVerification v = Check(file);
-        Assert.True(v.IsValid, string.Join("; ", v.Warnings));
+        Assert.False(v.IsValid);
+        Assert.True(v.HasOnlyUncheckedVisibleContent, string.Join("; ", v.Changes.Select(static c => c.Description)));
     }
 
     [Fact]
