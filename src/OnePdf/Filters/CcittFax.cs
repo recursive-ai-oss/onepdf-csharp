@@ -18,9 +18,11 @@ namespace OnePdf.Filters;
 /// <see cref="FilterIssues.DataError"/>. A missing end-of-block code is not an error. Input that ends inside a row keeps the
 /// partial row and sets <see cref="FilterIssues.Truncated"/>. When <c>/Rows</c> is given and fewer rows come out, the output is
 /// not padded; the image layer sizes the picture from the image dictionary.</para>
-/// <para>Group 3 rows may be preceded by fill bits and an EOL (000000000001), which is always accepted; in mixed mode a tag
-/// bit after the EOL selects 1-D (1) or 2-D (0) coding. If no EOL precedes a row of a mixed stream, one row in every K is taken as 1-D. Six EOLs in a row
-/// (RTC) or two (EOFB, Group 4) end the data. With <c>/EncodedByteAlign</c> each row starts on a byte boundary.</para>
+/// <para>Group 3 rows may be preceded by any number of fill bits and an EOL (000000000001), both always accepted, whether or not
+/// <c>/EndOfLine</c> announces them; in mixed mode a tag bit after the EOL selects 1-D (1) or 2-D (0) coding. If no EOL precedes a row of a
+/// mixed stream, one row in every K is taken as 1-D. Two EOLs with no row between them (the start of RTC, or EOFB in Group 4) end the data;
+/// in Group 3, two EOLs separated by fill with row data after them are taken as a damaged row instead. Group 3 data also ends where only
+/// zero bits remain. With <c>/EncodedByteAlign</c> a row with no EOL starts on a byte boundary.</para>
 /// <para>Bounds: <c>/Columns</c> up to 2^24; rows × bytes-per-row is checked against the decoded-size cap before any buffer is
 /// sized for it, and decoding stops at the cap with <see cref="FilterIssues.LimitExceeded"/>.</para>
 /// </remarks>
@@ -173,6 +175,21 @@ internal static class CcittFax
             return (int)((w << (int)(Position & 7)) >> (32 - n));
         }
 
+        /// <summary>Nothing is left but fewer than 16 zero bits, too few for a row or an EOL.</summary>
+        public readonly bool AtPadding => Left <= 0 || (Left < 16 && Peek((int)Left) == 0);
+
+        /// <summary>Skips fill: zeros ahead of an EOL or the end of the data. No code word at the start of a row begins with eleven zeros.</summary>
+        public bool SkipFill()
+        {
+            long start = Position;
+            while (Left > 11 && Peek(11) == 0 && Peek(12) != 1)
+            {
+                Position++;
+            }
+
+            return Position != start;
+        }
+
         public void Skip(int n) => Position += n;
 
         public void Align() => Position = (Position + 7) & ~7L;
@@ -241,7 +258,6 @@ internal static class CcittFax
         long rowsWanted = p.Rows > 0 ? p.Rows : long.MaxValue;
         int k = p.K;
         bool byteAlign = p.EncodedByteAlign;
-        bool eolRequired = p.EndOfLine;
         byte white = p.BlackIs1 ? (byte)0x00 : (byte)0xFF;
 
         // Check the declared size before anything is sized from it.
@@ -281,6 +297,7 @@ internal static class CcittFax
 
             // --- Row start: fill bits, EOL, tag bit, byte alignment, end-of-block.
             bool oneD;
+            bool lostRow = false;
             if (k < 0)
             {
                 if (byteAlign)
@@ -297,49 +314,43 @@ internal static class CcittFax
             }
             else
             {
-                int eols = 0;
+                bool eol = false;
                 bool tagOneD = true;
-                long save = bits.Position;
                 bool endOfData = false;
+                long save = bits.Position;
                 while (true)
                 {
-                    if (bits.Peek(12) == 1)
+                    // Any amount of fill may come before an EOL (ITU-T T.4 4.1.3), declared by /EndOfLine or not (ISO 32000-2 7.4.6).
+                    bool filled = bits.SkipFill();
+                    if (bits.Peek(12) != 1)
                     {
-                        bits.Skip(12);
-                        eols++;
-                        if (k > 0)
-                        {
-                            // The tag bit follows every EOL, RTC's included.
-                            tagOneD = bits.Peek(1) == 1;
-                            bits.Skip(1);
-                        }
-
-                        if (eols >= 2)
-                        {
-                            endOfData = true; // RTC is six EOLs; two in a row never occur inside image data.
-                            break;
-                        }
-
-                        continue;
+                        break;
                     }
 
-                    if (((eols == 0 && (eolRequired || k > 0)) || (eols > 0 && byteAlign)) && bits.Peek(11) == 0 && bits.Left > 12)
+                    if (eol)
                     {
-                        // Fill zeros before an EOL. With byte-aligned rows, after an EOL they pad the next one to a byte boundary, which is how the six EOLs of a
-                        // return-to-control code are written (ITU-T T.4 4.1.4); eleven zeros never occur in image data.
+                        // A second EOL starts a return-to-control code. But fill, an EOL and then more rows is a row whose data was lost to zeros.
+                        lostRow = filled && RowsFollow(bits, k > 0);
+                        endOfData = !lostRow;
+                        break;
+                    }
+
+                    eol = true;
+                    bits.Skip(12);
+                    if (k > 0)
+                    {
+                        // The tag bit follows every EOL, RTC's included.
+                        tagOneD = bits.Peek(1) == 1;
                         bits.Skip(1);
-                        continue;
                     }
-
-                    break;
                 }
 
-                if (endOfData)
+                if (endOfData || bits.AtPadding)
                 {
                     break;
                 }
 
-                if (eols == 0)
+                if (!eol)
                 {
                     bits.Position = save;
                     if (byteAlign)
@@ -355,13 +366,14 @@ internal static class CcittFax
                 }
             }
 
-            if (bits.Left <= 0 || (bits.Left < 16 && bits.Peek((int)bits.Left) == 0))
+            if (bits.AtPadding)
             {
                 break; // Only padding is left.
             }
 
             // --- The row itself.
-            RowResult rr = oneD ? DecodeRow1D(ref bits, current, width) : DecodeRow2D(ref bits, reference, current, width);
+            // A lost row has nothing to decode: the reader stays on the EOL that follows it.
+            RowResult rr = lostRow ? RowResult.Damaged : oneD ? DecodeRow1D(ref bits, current, width) : DecodeRow2D(ref bits, reference, current, width);
             if (k > 0)
             {
                 sinceOneD = oneD ? 1 : sinceOneD + 1;
@@ -442,6 +454,14 @@ internal static class CcittFax
             issues |= FilterIssues.Truncated;
             CompressedFilters.Note(ref message, $"CCITT data holds {rows} of the {p.Rows} declared rows.");
         }
+    }
+
+    // Whether anything but fill, further EOLs and padding comes after the EOL the reader is on.
+    private static bool RowsFollow(Bits bits, bool tagged)
+    {
+        bits.Skip(tagged ? 13 : 12);
+        bits.SkipFill();
+        return bits.Peek(12) != 1 && !bits.AtPadding;
     }
 
     // One run of the given colour: make-up codes followed by a terminating code. -1 for no valid code.
