@@ -255,9 +255,10 @@ has no such primitive) are not part of verification.
 
 ## Signing
 
-Signing is always an incremental update (ISO 32000-2 7.5.6), so earlier signatures stay valid and the original bytes are an exact prefix
-of the output. The document must be opened with `PdfOpenOptions.AllowEditing`; changes made through the mutable view before the call (a
-filled field, say) are part of the signed update.
+Signing is always an incremental update (ISO 32000-2 7.5.6), so the original bytes are an exact prefix of the output. An earlier
+signature stays valid only if everything the update changes is allowed (see [changes after signing](#changes-after-signing)). The
+document must be opened with `PdfOpenOptions.AllowEditing`; changes made through the mutable view before the call (a filled field, say)
+are part of the signed update.
 
     using var doc = PdfDocument.Open("contract.pdf", new PdfOpenOptions { AllowEditing = true });
     var credential = PdfSigningCredential.FromCertificate(signerWithKey, [intermediate]);

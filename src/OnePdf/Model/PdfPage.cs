@@ -207,8 +207,8 @@ public sealed partial class PdfPage
     /// <summary>
     /// Adds a text markup annotation (Highlight, StrikeOut, Underline, Squiggly or Caret) to this page with a generated normal
     /// appearance, and returns it. The change is written by the next <see cref="PdfDocument.Save(Stream, PdfSaveOptions?, CancellationToken)"/>
-    /// or <see cref="PdfDocument.SaveIncremental"/>; an incremental save keeps the original bytes, so earlier signatures stay valid
-    /// when their certification allows annotations (ISO 32000-2 Table 257).
+    /// or <see cref="PdfDocument.SaveIncremental"/>; an incremental save keeps the original bytes, but the markup makes earlier
+    /// signatures not valid. <see cref="PdfSignatureVerifyOptions.AllowUncheckedVisibleContent"/> accepts it where the certification allows annotations.
     /// </summary>
     /// <remarks>
     /// Everything written comes from <paramref name="options"/>; nothing is read from the clock or a random source. New objects take
