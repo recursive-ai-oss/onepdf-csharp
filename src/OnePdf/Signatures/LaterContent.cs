@@ -607,13 +607,13 @@ internal sealed class LaterContent
         }
         else
         {
-            bool changed = !(IsEmpty(before) && IsEmpty(after)) && (before is null || after is null || !ModificationAnalyzer.DeepEqual(before, after));
-            filling = changed && IsEmpty(before);
+            bool changed = ValueChanged(before, after, type);
+            filling = changed && IsEmpty(before, type);
             if (!changed)
             {
                 unchecked_.UnionWith(["AP", "AS", "I"]);
             }
-            else if (!IsEmpty(before) || !ShowedNothing(signed) || !Fits(type, after))
+            else if (!IsEmpty(before, type) || !ShowedNothing(signed) || !Fits(type, after))
             {
                 unchecked_.UnionWith(["V", "I"]);
             }
@@ -656,14 +656,147 @@ internal sealed class LaterContent
         return before != after && (before & ~after) == 0 && (after & ~before & ~locks) == 0;
     }
 
-    private static bool IsEmpty(PdfObject? value) => value switch
+    private static bool ValueChanged(PdfObject? before, PdfObject? after, string? type) =>
+        !(IsEmpty(before, type) && IsEmpty(after, type))
+        && (before is null || after is null || !ModificationAnalyzer.DeepEqual(before, after));
+
+    // An empty array says that nothing is selected, which only a choice field can say.
+    private static bool IsEmpty(PdfObject? value, string? type) => value switch
     {
         null => true,
         // A byte-order mark alone is a text string with no text (ISO 32000-2 7.9.2.2).
         PdfString s => s.Bytes.Span is [] or [0xFE, 0xFF] or [0xFF, 0xFE] or [0xEF, 0xBB, 0xBF],
-        PdfArray a => a.Count == 0,
+        PdfArray a => type == "Ch" && a.Count == 0,
         _ => false,
     };
+
+    /// <summary>Whether the value a field or widget holds, its own or inherited, is not the one it held when signed.</summary>
+    public bool HoldsAnotherValue(PdfDictionary signed, PdfDictionary current) =>
+        ValueChanged(_signed.Resolve(Inherited(_signed, signed, "V")), _current.Resolve(Inherited(_current, current, "V")), FieldType(_signed, signed));
+
+    /// <summary>
+    /// The signed fields and widgets that take a value they did not hold from a parent, and may not be filled in that way:
+    /// each with the number of the object, and whether that is only not checked rather than not allowed. A field with a value
+    /// of its own takes none, and new ones are the business of the rules for additions. Ends with number -1 when the fields
+    /// cannot be read completely.
+    /// </summary>
+    public IEnumerable<(int Number, bool Unchecked)> InheritedFills(Func<PdfDictionary, bool> isLocked)
+    {
+        if (_current.Catalog is not { } catalog || Get(_current, catalog, "Pages") is not PdfDictionary root)
+        {
+            yield return (-1, true);
+            yield break;
+        }
+
+        int left = LaterContentLimits.MaxNodes;
+        var work = new Stack<(PdfObject Raw, bool Page)>();
+        var seen = new HashSet<(int, bool)>();
+        bool Push(PdfObject? list, bool page)
+        {
+            if (list is null or PdfNull)
+            {
+                return true;
+            }
+
+            if (list is not PdfArray a || a.Count > left)
+            {
+                return false;
+            }
+
+            left -= a.Count;
+            for (int i = 0; i < a.Count; i++)
+            {
+                work.Push((a.GetRaw(i), page));
+            }
+
+            return true;
+        }
+
+        bool read = Get(_current, catalog, "AcroForm") is not PdfDictionary form || Push(Get(_current, form, "Fields"), page: false);
+        work.Push((root.Reference is { } top ? top : root, true));
+        while (read && work.Count > 0)
+        {
+            _ct.ThrowIfCancellationRequested();
+            (PdfObject raw, bool page) = work.Pop();
+            if ((raw is PdfReference r && !seen.Add((r.Number, page))) || _current.Resolve(raw) is not PdfDictionary d)
+            {
+                continue;
+            }
+
+            // Page tree nodes lead to the annotations; fields lead to their kids.
+            if (page)
+            {
+                if (d.GetRaw("Kids") is not null)
+                {
+                    read = Push(Get(_current, d, "Kids"), page: true);
+                }
+                else if (Get(_current, d, "Annots") is PdfArray annots)
+                {
+                    read = Push(annots, page: false);
+                }
+
+                continue;
+            }
+
+            read = Push(Get(_current, d, "Kids"), page: false);
+            if (!IsWidget(_current, d) || Get(_current, d, "V") is not (null or PdfNull) || Get(_current, d, "Parent") is not PdfDictionary)
+            {
+                continue;
+            }
+
+            if (!HasShortChain(_current, d))
+            {
+                read = false;
+            }
+            else if (InheritedFill(d, isLocked) is { } finding)
+            {
+                yield return finding;
+            }
+        }
+
+        if (!read)
+        {
+            yield return (-1, true);
+        }
+    }
+
+    private (int Number, bool Unchecked)? InheritedFill(PdfDictionary node, Func<PdfDictionary, bool> isLocked)
+    {
+        // A dictionary written directly in a list has no number of its own: what it held is what its parent held.
+        PdfDictionary? held = node;
+        for (int i = 0; i < LaterContentLimits.MaxDepth && held is { Reference: null }; i++)
+        {
+            held = Get(_current, held, "Parent") as PdfDictionary;
+        }
+
+        if (held?.Reference is not { } reference || _signed.Resolve(reference) is not PdfDictionary signed)
+        {
+            return null;
+        }
+
+        PdfObject? before = _signed.Resolve(Inherited(_signed, signed, "V"));
+        PdfObject? after = _current.Resolve(Inherited(_current, node, "V"));
+        string? type = FieldType(_current, node);
+        if (!ValueChanged(before, after, type))
+        {
+            return null;
+        }
+
+        long flags = (long)(Number(_current.Resolve(Inherited(_current, node, "Ff"))) ?? 0);
+        if ((type != "Sig" && (flags & 1) != 0) || (type == "Btn" && (flags & (1 << 16)) != 0) || isLocked(node))
+        {
+            return (reference.Number, false);
+        }
+
+        bool fits = type switch
+        {
+            // Signing a field that is split from its widget: the signature rules judge the field.
+            "Sig" => IsSignature(_current, node, after),
+            "Btn" => false,
+            _ => IsEmpty(before, type) && Fits(type, after) && ShowedNothing(signed),
+        };
+        return fits ? null : (reference.Number, true);
+    }
 
     // A field counts as empty only when it also showed nothing: every appearance of it and of its widgets paints nothing.
     private bool ShowedNothing(PdfDictionary field)

@@ -49,6 +49,7 @@ internal sealed class SignedContentComparer
     private readonly int _level;
     private readonly CancellationToken _ct;
     private readonly Stack<Item> _work = new();
+    private bool _valueChanged; // Some field or widget holds a value it did not hold when signed.
     private readonly HashSet<(int, int, Mode, bool)> _visited = [];
     private readonly LaterContent _later;
     private readonly HashSet<int> _pageNodes = [];
@@ -151,6 +152,11 @@ internal sealed class SignedContentComparer
             Process(_work.Pop());
         }
 
+        if (_valueChanged)
+        {
+            CompareInheritedValues(catalog);
+        }
+
         foreach (int number in _later.RejectedSignatures)
         {
             Add(new SignedDifference(number, PdfChangeCategory.NewSignature,
@@ -159,6 +165,17 @@ internal sealed class SignedContentComparer
         }
 
         return true;
+    }
+
+    // A value set on a field is also the value of every field below it that has none of its own.
+    private void CompareInheritedValues(PdfDictionary catalog)
+    {
+        foreach ((int number, bool unchecked_) in _later.InheritedFills(_judge.IsFieldLocked))
+        {
+            Add(new SignedDifference(number >= 0 ? number : catalog.Reference?.Number ?? -1, PdfChangeCategory.FormFieldValue,
+                "a value was set that another field takes from its parent" + (unchecked_ ? ", which could not be checked" : " and may not be given"),
+                unchecked_));
+        }
     }
 
     private void CompareEncryption(PdfDocument signedDocument)
@@ -531,6 +548,7 @@ internal sealed class SignedContentComparer
         {
             free = _judge.FreeFieldKeys(a, b, item.Number);
             soft = _later.RestrictField(free, a, b, item.Number, ModificationAnalyzer.FillKeys, ModificationAnalyzer.AnnotKeys);
+            _valueChanged |= _later.HoldsAnotherValue(a, b);
         }
 
         foreach (string key in Keys(a, b))

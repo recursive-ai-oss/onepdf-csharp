@@ -1404,6 +1404,9 @@ internal static class ModificationAnalyzer
             return found;
         }
 
+        /// <summary>Whether a signature's lock covers this field.</summary>
+        public bool IsFieldLocked(PdfDictionary field) => FieldName(field) is { } name && IsLocked(name);
+
         private bool IsLocked(string field)
         {
             if (field == TooDeepField)
