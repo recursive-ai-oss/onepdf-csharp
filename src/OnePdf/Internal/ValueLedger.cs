@@ -66,7 +66,7 @@ internal sealed class ValueLedger(long maximum, ObjectCache cache, DiagnosticBag
     // admitted past a limit, so a caller that goes on after the error cannot hold more and more.
     private bool _full;
 
-    // What was held when it last refused after a collection; small objects are measured from there.
+    // What was held when it became full; small objects are measured from there.
     private long _heldValues;
     private long _heldText;
 
@@ -116,9 +116,14 @@ internal sealed class ValueLedger(long maximum, ObjectCache cache, DiagnosticBag
 
                 if (_total > valueBound || _text > textBound)
                 {
-                    _full = true;
-                    _heldValues = _total - values;
-                    _heldText = _text - textBytes;
+                    // Measured once, on becoming full: moved by every refusal it would let small objects add up without end.
+                    if (!_full)
+                    {
+                        _full = true;
+                        _heldValues = _total - values;
+                        _heldText = _text - textBytes;
+                    }
+
                     Refuse(values, textBytes, objectNumber);
                 }
 

@@ -57,21 +57,20 @@ public sealed record PdfLimits
     public int MaxValuesPerObject { get; init; } = 1 << 20;
 
     /// <summary>
-    /// Most values, counted as for <see cref="MaxValuesPerObject"/>, in all the parsed objects that are in memory at the
-    /// same time, whether the document holds them (pages, form fields, annotations, an editable document) or the caller
-    /// does. Objects that were read and have been let go do not count, so reading a large document from end to end does
-    /// not add up. To see what is still held, a full garbage collection is run when the values read since the last one
-    /// could pass the limit, and before the limit is reported the object cache is emptied. The object that does not fit
-    /// throws <see cref="PdfLimitException"/> with a message that names this setting. After a collection the next one waits for another quarter of the limit to be
-    /// read; with what a document reads before it is watched at all, what is held can pass the limit by about three eighths
-    /// and one object before the first such exception. After it, only small objects are read past what was held then, up to
-    /// a sixteenth of the limit more, until what is held has come down. A very large document that is held in memory as a
-    /// whole can reach this limit, for example when it is edited and saved, when its structure tree is read or in a PDF/UA
-    /// check; raise this limit for that. The bytes of the strings and
-    /// names those objects hold, keys included and counted after unescaping, are bounded in the same way, at 32 bytes for
-    /// each value of this limit (128 MiB by default); one object whose text is over that is not read to its end.
-    /// The count is kept per open document. Default 4,194,304 (2^22). Raise it, or use <see cref="Unrestricted"/>, to
-    /// hold more.
+    /// Most values, counted as for <see cref="MaxValuesPerObject"/>, in all the parsed objects that are in memory at the same
+    /// time, whether the document holds them (pages, form fields, annotations, an editable document) or the caller does.
+    /// Objects that were read and have been let go do not count, so reading a large document from end to end does not add up.
+    /// To see what is still held, a full garbage collection is run when the values read since the last one could pass the
+    /// limit, and before the limit is reported the object cache is emptied. The object that does not fit throws
+    /// <see cref="PdfLimitException"/> with a message that names this setting. After a collection the next one waits for
+    /// another quarter of the limit to be read, and what a document reads first is not watched at all, so more than the limit
+    /// can be held before the first such exception, and small objects can still be read after it. What is held stays below one
+    /// and a half times the limit, whatever a caller does after the exception. A very large document that is held in memory as
+    /// a whole can reach this limit, for example when it is edited and saved, when its structure tree is read or in a PDF/UA
+    /// check; raise this limit for that. The bytes of the strings and names those objects hold, keys included and counted after
+    /// unescaping, are bounded in the same way, at 32 bytes for each value of this limit (128 MiB by default); one object whose
+    /// text is over that is not read to its end. The count is kept per open document. Default 4,194,304 (2^22). Raise it, or
+    /// use <see cref="Unrestricted"/>, to hold more.
     /// </summary>
     public long MaxValues { get; init; } = 1L << 22;
 

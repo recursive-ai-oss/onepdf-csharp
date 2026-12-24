@@ -353,6 +353,37 @@ public class ValueLimitTests
         Assert.InRange(read, 38, 40);
     }
 
+    [Theory]
+    [InlineData(new[] { 200 })] // small
+    [InlineData(new[] { 16 })]
+    [InlineData(new[] { 900 })] // large
+    [InlineData(new[] { 900, 200, 3 })]
+    [InlineData(new[] { 3, 3, 3, 2000, 250 })]
+    public void WhatIsHeldStaysBelowOneAndAHalfTimesTheLimit(int[] sizes)
+    {
+        const int Limit = 4000;
+        using PdfDocument doc = PdfDocument.Open(Packed(600, i => Array("0", sizes[i % sizes.Length]), ""), Limited(held: Limit));
+        var held = new List<PdfObject>();
+        long values = 0;
+        for (int i = 0; i < 600; i++)
+        {
+            try
+            {
+                var read = (PdfArray)doc.GetObject(10 + i)!;
+                held.Add(read);
+                values += read.Count;
+            }
+            catch (PdfLimitException)
+            {
+            }
+
+            Assert.True(values < Limit + (Limit / 2), $"{values} values held");
+        }
+
+        Assert.True(values > Limit / 2, $"only {values} values held");
+        GC.KeepAlive(held);
+    }
+
     [Fact]
     public void AListRefusedForWhatWasHeldCanBeReadOnceItIsLetGo()
     {
