@@ -144,7 +144,7 @@ internal sealed partial class LaterContent
         for (int i = 0; i < now; i++)
         {
             PdfObject raw = after!.GetRaw(i);
-            if (raw is PdfReference r && unmatched.GetValueOrDefault(r.Number) > 0)
+            if (raw is PdfReference r && unmatched.GetValueOrDefault(r.Number) > 0 && !ModificationAnalyzer.IsFilled(r.Number))
             {
                 unmatched[r.Number]--;
                 kept.Add(r.Number);

@@ -12,6 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Security
 
+- When an update gives content to an object number that the signed document already refers to, where there was no object or only `null`, the signature check judges and lists what refers to it, as if the content had been written there. Before, a filled field could go unnamed, and with `AllowUncheckedVisibleContent` an added field or appearance could leave the signature valid.
 - Two new limits bound the memory that reading takes. `PdfLimits.MaxValuesPerObject` (default 1,048,576) limits the array elements and dictionary entries in one object, and `PdfLimits.MaxValues` (by default a quarter of the file length in bytes, at least 4,194,304 and at most 16,777,216) limits those of all objects held in memory at the same time, together with the bytes of their strings and names (32 per value, 128 to 512 MiB by default). Past a limit, `PdfLimitException` names it. Both can be raised. A very large document that is held in memory as a whole can still reach the second limit, for example when it is edited and saved; raise `PdfLimits.MaxValues` for that.
 - Signature verification: a change to a field below a read-only field or a push button is judged as a change to a read-only field or a push button.
 - Signature verification: an update that adds a form field under the full name of an existing field is not allowed.
