@@ -11,12 +11,16 @@ namespace OnePdf.Internal;
 /// </summary>
 /// <remarks>
 /// A collection, with the object cache emptied first, runs when the total passes the limit, and after one the next waits until at least another quarter of the
-/// limit has been read, so the cost is in proportion to what is read however close to the limit a document stays. What is
-/// held can exceed the limit by that quarter and one object before it is noticed.
+/// limit has been read, so the cost is in proportion to what is read however close to the limit a document stays. Nothing
+/// is watched until the document has read an eighth of a limit in all. What is held can exceed a limit by these two shares
+/// and one object before it is noticed.
 /// </remarks>
-internal sealed class ValueLedger(long maximum, Action dropCached, DiagnosticBag diagnostics)
+internal sealed class ValueLedger(long maximum, ObjectCache cache, DiagnosticBag diagnostics)
 {
     private const int TextBytesPerValue = 32;
+
+    // The first eighth of each limit is read without watching it: what is held can pass a limit by that much more.
+    private const int UnwatchedShare = 8;
 
     /// <summary>The bytes of strings and names that <paramref name="values"/> allow.</summary>
     public static long TextBytesFor(long values) => values > long.MaxValue / TextBytesPerValue ? long.MaxValue : values * TextBytesPerValue;
@@ -33,7 +37,10 @@ internal sealed class ValueLedger(long maximum, Action dropCached, DiagnosticBag
         }
     }
 
-    private readonly Handles _tracked = [];
+    // Null while the document has read so little that nothing needs watching: most documents never read more.
+    private Handles? _tracked;
+    private long _read;
+    private long _readText;
     private readonly object _gate = new();
     private long _total;
     private readonly long limit = maximum;
@@ -52,13 +59,25 @@ internal sealed class ValueLedger(long maximum, Action dropCached, DiagnosticBag
     {
         lock (_gate)
         {
+            if (_tracked is null)
+            {
+                _read += values;
+                _readText += textBytes;
+                if (_read <= limit / UnwatchedShare && _readText <= _textLimit / UnwatchedShare)
+                {
+                    return;
+                }
+
+                _tracked = [];
+            }
+
             _tracked.Add((GCHandle.Alloc(parsed, GCHandleType.Weak), values, textBytes));
             _total += values;
             _text += textBytes;
             if (_total > _checkAbove || _text > _textCheckAbove)
             {
                 // What the cache alone keeps does not have to stay, and one collection then shows the rest.
-                dropCached();
+                cache.Drop(static v => v is PdfObject);
                 Collect();
 
                 string? over = _total > limit ? $"The objects held in memory would have more than {limit} values together (PdfLimits.MaxValues)."
@@ -96,26 +115,27 @@ internal sealed class ValueLedger(long maximum, Action dropCached, DiagnosticBag
 
     private void Collect()
     {
+        Handles tracked = _tracked!;
         Collections++;
         GC.Collect();
         int kept = 0;
         _total = 0;
         _text = 0;
-        for (int i = 0; i < _tracked.Count; i++)
+        for (int i = 0; i < tracked.Count; i++)
         {
-            (GCHandle handle, int values, long textBytes) = _tracked[i];
+            (GCHandle handle, int values, long textBytes) = tracked[i];
             if (handle.Target is null)
             {
                 handle.Free();
             }
             else
             {
-                _tracked[kept++] = (handle, values, textBytes);
+                tracked[kept++] = (handle, values, textBytes);
                 _total += values;
                 _text += textBytes;
             }
         }
 
-        _tracked.RemoveRange(kept, _tracked.Count - kept);
+        tracked.RemoveRange(kept, tracked.Count - kept);
     }
 }

@@ -30,8 +30,7 @@ public sealed partial class PdfDocument : IDisposable
         Cache = new ObjectCache(Math.Max(0, options.ObjectCacheBytes));
         if (Limits.MaxValues < long.MaxValue)
         {
-            ObjectCache cache = Cache;
-            Values = new ValueLedger(Limits.MaxValues, () => cache.Drop(static v => v is PdfObject), _diag);
+            Values = new ValueLedger(Limits.MaxValues, Cache, _diag);
         }
 
         _scan = new Lazy<ScanResult>(ScanFile, LazyThreadSafetyMode.ExecutionAndPublication);
