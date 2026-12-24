@@ -76,6 +76,7 @@ public sealed partial class PdfDocument
     /// <exception cref="PdfSourceChangedException">The source changed since the document was opened.</exception>
     public void SaveIncremental(Stream output, PdfSaveOptions? options = null, CancellationToken cancellationToken = default)
     {
+        SignaturesAtRisk = [];
         ArgumentNullException.ThrowIfNull(output);
         ThrowIfDisposed();
         options ??= new PdfSaveOptions();
@@ -84,7 +85,6 @@ public sealed partial class PdfDocument
             throw new ArgumentException("The stream is not writable.", nameof(output));
         }
 
-        SignaturesAtRisk = [];
         EarlierSignatures earlier = ReadEarlierSignatures(cancellationToken);
         bool refuse = earlier.Protects && !options.AllowBreakingCertification;
         bool tooLarge = _source.Length > int.MaxValue / 2;
