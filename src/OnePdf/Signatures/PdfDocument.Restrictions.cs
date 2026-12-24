@@ -1,5 +1,6 @@
 using System.Linq;
 using OnePdf.Internal;
+using OnePdf.Security;
 
 namespace OnePdf;
 
@@ -161,7 +162,7 @@ public partial class PdfDocument
         {
             return new AtRisk(LostBy(earlier, check, ct), Checked: true);
         }
-        catch (PdfException e) when (e is not PdfSourceChangedException)
+        catch (Exception e) when (e is PdfException and not PdfSourceChangedException or PdfCryptoUnavailableException)
         {
             // A warning must not stop the call that the caller asked for.
             return Unchecked(earlier);
