@@ -104,9 +104,10 @@ public class ValueLimitTests
 
     [Theory]
     [InlineData(1000, 1L << 22)]
-    [InlineData(16 << 20, 1L << 22)]
-    [InlineData(40 << 20, 10L << 20)]
-    [InlineData(100 << 20, 1L << 24)]
+    [InlineData(4 << 20, 1L << 22)]
+    [InlineData(6 << 20, 6L << 20)]
+    [InlineData(16 << 20, 1L << 24)]
+    [InlineData(40 << 20, 1L << 24)]
     public void TheDefaultFollowsTheFileLength(int length, long expected)
     {
         byte[] file = new byte[Math.Max(length, PdfBuilder.Simple().Length)];
@@ -122,6 +123,34 @@ public class ValueLimitTests
         Assert.Equal(1L << 22, set.Limits.MaxValues);
         using PdfDocument changed = PdfDocument.Open(file, new PdfOpenOptions { Limits = PdfLimits.Default with { MaxNestingDepth = 64 } });
         Assert.Equal(expected, changed.Limits.MaxValues);
+    }
+
+    [Fact]
+    public void ADocumentWithMoreThanOneValueInFourBytesCanBeEditedAndSaved()
+    {
+        // Compressed, then padded to 5 MiB: 4,500,000 values, more than the 4,194,304 every document has.
+        byte[] packed = Packed(5, static _ => Array("0", 900_000), "");
+        byte[] file = new byte[5 << 20];
+        file.AsSpan().Fill((byte)' ');
+        packed.CopyTo(file, 0);
+        "\n"u8.CopyTo(file.AsSpan(packed.Length));
+        packed.AsSpan(packed.AsSpan().LastIndexOf("startxref"u8)).CopyTo(file.AsSpan(file.Length - (packed.Length - packed.AsSpan().LastIndexOf("startxref"u8))));
+
+        using var saved = new MemoryStream();
+        using (PdfDocument doc = PdfDocument.Open(file, new PdfOpenOptions { AllowEditing = true }))
+        {
+            // An editable document keeps what it reads, so all of it is held here.
+            for (int i = 0; i < 5; i++)
+            {
+                Assert.Equal(900_000, ((PdfArray)doc.GetObject(10 + i)!).Count);
+            }
+
+            doc.Pages[0].Dictionary.SetEntry("Rotate", new PdfInteger(90));
+            doc.Save(saved);
+        }
+
+        using PdfDocument again = PdfDocument.Open(saved.ToArray());
+        Assert.Equal(90, again.Pages[0].Rotate);
     }
 
     [Fact]

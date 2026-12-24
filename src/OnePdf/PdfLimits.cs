@@ -64,11 +64,12 @@ public sealed record PdfLimits
     /// setting.
     /// </summary>
     /// <remarks>
-    /// <para><b>Default:</b> when this property is not set, the limit of an opened document follows the length of its file:
-    /// a quarter of the length in bytes, at least 4,194,304 (2^22) and at most 16,777,216 (2^24), so files up to 16 MiB
-    /// have 4,194,304. A stream that cannot seek is counted after it has been read. The property itself reads 4,194,304
-    /// when not set; <see cref="PdfDocument.Limits"/> has the number in force for a document. A value that is set applies
-    /// exactly, whatever the file's length. Raise it, or use <see cref="Unrestricted"/>, to hold more.</para>
+    /// <para><b>Default:</b> when this property is not set, the limit of an opened document follows the length of its file: one
+    /// value for each byte, at least 4,194,304 (2^22) and at most 16,777,216 (2^24), so files up to 4 MiB have 4,194,304 and
+    /// files from 16 MiB have 16,777,216. A stream that cannot seek is counted after it has been read. The property itself
+    /// reads 4,194,304 when not set; <see cref="PdfDocument.Limits"/> has the number in force for a document. A value that is
+    /// set applies exactly, whatever the file's length. Raise it, or use <see cref="Unrestricted"/>, to hold more. A program
+    /// that opens files from strangers can set a lower value, to bound the memory such a file can take.</para>
     /// <para>To see what is still held, a full garbage collection is run when the values read since the last one could pass
     /// the limit, and before the limit is reported the object cache is emptied. After a collection the next one waits for
     /// another quarter of the limit to be read, and what a document reads first is not watched at all, so more than the
@@ -93,7 +94,7 @@ public sealed record PdfLimits
 
     /// <summary>These limits as they apply to a file of <paramref name="length"/> bytes.</summary>
     internal PdfLimits ForFileLength(long length) =>
-        _maxValues is null && length / 4 > LeastDefaultValues ? this with { MaxValues = Math.Min(length / 4, MostDefaultValues) } : this;
+        _maxValues is null && length > LeastDefaultValues ? this with { MaxValues = Math.Min(length, MostDefaultValues) } : this;
 
     /// <summary>Deepest chain of form XObjects, patterns, Type 3 glyphs and annotations, and of indirect references followed in a row. Default 32.</summary>
     public int MaxRecursionDepth { get; init; } = 32;
