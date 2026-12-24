@@ -95,6 +95,41 @@ public sealed partial class PdfDocument
         return cur;
     }
 
+    /// <summary>
+    /// The newest view, not newer than <paramref name="view"/>, that holds the same object under this number as
+    /// <paramref name="view"/> does: no update between them wrote the number, or the object stream that holds it.
+    /// </summary>
+    internal int SameObjectView(int view, int number)
+    {
+        if (_sections is null)
+        {
+            return view;
+        }
+
+        int written = WrittenBy(view, number, out XrefEntry entry);
+        if (written >= 0 && entry.Type == 2 && WrittenBy(view, (int)Math.Min(entry.A, int.MaxValue), out _) is >= 0 and var holder)
+        {
+            written = Math.Min(written, holder);
+        }
+
+        return written < 0 ? view : written;
+    }
+
+    private int WrittenBy(int view, int number, out XrefEntry entry)
+    {
+        for (int k = view; k < _sections.Length; k++)
+        {
+            WorkMeter.Charge(1);
+            if (_sections[k].Entries.TryGetValue(number, out entry))
+            {
+                return k;
+            }
+        }
+
+        entry = default;
+        return -1;
+    }
+
     internal PdfObject ResolveObject(int number, int view)
     {
         ThrowIfDisposed();

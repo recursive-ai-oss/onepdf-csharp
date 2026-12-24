@@ -69,12 +69,12 @@ internal sealed partial class LaterContent
                 long used = WorkMeter.UsedSoFar;
                 bool cutBefore = _cutShort;
                 _cutShort = false;
-                Names? before = previous?.Revision == k - 1 ? previous : NamesIn(_revs[k - 1], k - 1, table);
-                Names? after = before is null ? null : NamesIn(_revs[k], k, table);
+                Names? before = previous?.Revision == k - 1 ? previous : NamesIn(_revs[k - 1].Sharing(), k - 1, table);
+                Names? after = before is null ? null : NamesIn(_revs[k].Sharing(), k, table);
                 var found = new Findings();
                 if (after is not null)
                 {
-                    Compare(_revs[k - 1], _revs[k], table, before!, after, found);
+                    Compare(_revs[k - 1].Sharing(), _revs[k].Sharing(), table, before!, after, found);
                 }
 
                 bool complete = after is not null && !_cutShort;

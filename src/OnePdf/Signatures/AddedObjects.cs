@@ -46,6 +46,7 @@ internal sealed class AddedObjects
     private readonly HashSet<(object, Kind, bool)> _seen = [];
     private readonly HashSet<object> _scanned = [];
     private readonly Stack<(PdfObject Raw, Kind As, bool Explains)> _work = new();
+    private HashSet<int>? _referred; // every number that something in the revision refers to, collected once it is asked
 
     public AddedObjects(PdfDocument doc, IReadOnlyList<PdfRevision> revs, CancellationToken ct)
     {
@@ -113,7 +114,8 @@ internal sealed class AddedObjects
     // Which of the numbers in update k's table are accounted for in that revision.
     private (HashSet<int> Numbers, HashSet<int> EmptyForms) Account(int k)
     {
-        _rev = _revs[k];
+        _rev = _revs[k].Sharing();
+        _referred = null;
         _found.Clear();
         _seen.Clear();
         _scanned.Clear();
@@ -132,21 +134,35 @@ internal sealed class AddedObjects
             }
         }
 
+        // Streams that are accounted for by their use hold simple values like any object the walk reaches.
+        if (_rev.IsXrefStream)
+        {
+            ScanSimple(_rev.Trailer); // the dictionary of the cross-reference stream
+        }
+
+        foreach (long container in containers)
+        {
+            if (_rev.GetObject((int)Math.Min(container, int.MaxValue)) is PdfStream objects)
+            {
+                ScanSimple(objects);
+            }
+        }
+
         foreach (int n in _rev.ChangedObjectNumbers)
         {
             _ct.ThrowIfCancellationRequested();
             WorkMeter.Charge(16);
-            if (!_doc.IsInUse(n, _rev.View) || _rev.GetObject(n) is not { } value)
+            if (!_doc.IsInUse(n, _rev.View) || _rev.GetObject(n) is not PdfStream stream)
             {
-                continue; // one that reads as nothing is never accounted for
+                continue;
             }
 
             // Cross-reference and object streams are accounted for by their use, whatever their /Type says.
-            if (_found.Contains(n) || (value is PdfStream && (containers.Contains(n) || IsNamedCrossReference(n))))
+            if (containers.Contains(n) || IsNamedCrossReference(n))
             {
                 numbers.Add(n);
             }
-            else if (value is PdfStream stream && _rev.Entry(n) is { Type: 1 })
+            else if (_rev.Entry(n) is { Type: 1 })
             {
                 rest.Add((n, stream));
             }
@@ -154,16 +170,31 @@ internal sealed class AddedObjects
 
         foreach ((int n, PdfStream stream) in rest)
         {
-            if (stream.Dictionary.GetName("Type") == "XRef")
+            if (_found.Contains(n))
+            {
+                continue;
+            }
+
+            if (NameOf(stream.Dictionary, "Type") == "XRef")
             {
                 if (IsLeftoverCrossReference(k, n, stream))
                 {
                     numbers.Add(n);
+                    ScanSimple(stream);
                 }
             }
             else if (!_doc.IsInUse(n, _revs[k - 1].View) && IsEmptyForm(n, stream) && !IsReferredTo(n))
             {
                 forms.Add(n);
+            }
+        }
+
+        // An object that reads as nothing is never accounted for.
+        foreach (int n in _found)
+        {
+            if (_rev.Entry(n) is not null && _doc.IsInUse(n, _rev.View))
+            {
+                numbers.Add(n);
             }
         }
 
@@ -261,7 +292,8 @@ internal sealed class AddedObjects
     private bool MayBe(Kind kind, PdfObject o)
     {
         PdfDictionary? d = o as PdfDictionary ?? (o as PdfStream)?.Dictionary;
-        if (d is not null && d.GetName("Type") is "Catalog" or "Pages" or "Page" or "XRef" or "ObjStm")
+        if (d is not null && (NameOf(d, "Type") is "Catalog" or "Pages" or "Page" or "XRef" or "ObjStm"
+            || (kind is not (Kind.Field or Kind.Annotation or Kind.Signature) && IsFieldOrAnnotation(d))))
         {
             return false;
         }
@@ -269,7 +301,7 @@ internal sealed class AddedObjects
         return kind switch
         {
             Kind.Info => o is PdfDictionary info && All(info, static v => v is PdfString or PdfName or PdfInteger or PdfReal or PdfBoolean),
-            Kind.Metadata => o is PdfStream m && m.Dictionary.GetName("Type") == "Metadata" && m.Dictionary.GetName("Subtype") == "XML",
+            Kind.Metadata => o is PdfStream m && NameOf(m.Dictionary, "Type") == "Metadata" && NameOf(m.Dictionary, "Subtype") == "XML",
             Kind.Extensions => o is PdfDictionary e && All(e, v => v is PdfDictionary one && IsExtension(one)),
             Kind.Extension => o is PdfDictionary x && IsExtension(x),
             Kind.Dss or Kind.Vri or Kind.VriEntry => o is PdfDictionary,
@@ -277,9 +309,8 @@ internal sealed class AddedObjects
             Kind.Stream => o is PdfStream,
             Kind.Fields or Kind.Annots => o is PdfArray,
             Kind.PageNode or Kind.Nodes => false,
-            Kind.Signature => d is not null && d.GetName("Subtype") != "Widget",
+            Kind.Signature => d is not null && NameOf(d, "Subtype") != "Widget",
             Kind.Value => d is null || !IsSignatureLike(d),
-            Kind.Deep => d is null || !IsFieldOrAnnotation(d),
             _ => d is not null,
         };
     }
@@ -314,11 +345,13 @@ internal sealed class AddedObjects
         return true;
     }
 
-    private static bool IsSignatureLike(PdfDictionary d) => d.ContainsKey("ByteRange") || d.GetName("Type") is "Sig" or "DocTimeStamp";
+    private string? NameOf(PdfDictionary d, string key) => (_rev.Resolve(d.GetRaw(key)) as PdfName)?.Value;
+
+    private bool IsSignatureLike(PdfDictionary d) => d.ContainsKey("ByteRange") || NameOf(d, "Type") is "Sig" or "DocTimeStamp";
 
     // Such an object is accounted for only where it is listed: in /Fields, /Kids or /Annots.
-    private static bool IsFieldOrAnnotation(PdfDictionary d) =>
-        d.GetRaw("FT") is PdfName || (d.ContainsKey("T") && d.ContainsKey("Kids")) || d.GetName("Type") == "Annot"
+    private bool IsFieldOrAnnotation(PdfDictionary d) =>
+        d.GetRaw("FT") is PdfName || (d.ContainsKey("T") && d.ContainsKey("Kids")) || NameOf(d, "Type") == "Annot"
         || (d.ContainsKey("Subtype") && d.ContainsKey("Rect"));
 
     // An object that holds only a number, string, name or boolean, or an array of these, is accounted for by any reference to
@@ -446,7 +479,7 @@ internal sealed class AddedObjects
                         WorkMeter.Charge(16);
                         PdfObject raw = annots.GetRaw(i);
                         bool field = _rev.Resolve(raw) is PdfDictionary a
-                            && (a.GetName("Subtype") == "Widget" || a.ContainsKey("FT") || (a.ContainsKey("T") && a.ContainsKey("Kids")));
+                            && (NameOf(a, "Subtype") == "Widget" || a.ContainsKey("FT") || (a.ContainsKey("T") && a.ContainsKey("Kids")));
                         Visit(raw, field ? Kind.Field : Kind.Annotation);
                     }
                 }
@@ -541,13 +574,20 @@ internal sealed class AddedObjects
     // Whether a startxref, /Prev or /XRefStm of any revision names the object with this number.
     private bool IsNamedCrossReference(int number)
     {
-        if (_rev.IsXrefStream && _doc.ObjectNumberAt(_rev.XrefOffset) == number)
+        // By where the table says the object is: another object may carry the same number in its header.
+        if (_rev.Entry(number) is not { Type: 1 } entry)
+        {
+            return false;
+        }
+
+        long at = _doc.HeaderPosition(_doc.FilePosition(entry.A));
+        if (_rev.IsXrefStream && _doc.HeaderPosition(_rev.XrefOffset) == at)
         {
             return true;
         }
 
         long hybrid = _rev.Trailer.Get("XRefStm") is PdfInteger { Value: >= 0 } offset ? offset.Value : -1;
-        return hybrid >= 0 && _doc.ObjectNumberAt(_doc.FilePosition(hybrid)) == number;
+        return hybrid >= 0 && _doc.HeaderPosition(_doc.FilePosition(hybrid)) == at;
     }
 
     // A cross-reference stream that an update's table lists as an object and that nothing names, as some writers leave behind.
@@ -722,7 +762,7 @@ internal sealed class AddedObjects
     // A form XObject without any content and without resources, with no other entries than these, written soundly.
     private bool IsEmptyForm(int number, PdfStream stream)
     {
-        if (stream.Dictionary.GetName("Subtype") != "Form" || _rev.Entry(number) is not { Type: 1 } own
+        if (NameOf(stream.Dictionary, "Subtype") != "Form" || _rev.Entry(number) is not { Type: 1 } own
             || _doc.CheckWriting(number, _rev.View, new PdfDocument.StrictMemo()) != RepairKinds.None)
         {
             return false;
@@ -796,13 +836,12 @@ internal sealed class AddedObjects
     }
 
     // Whether the trailer or any object in use in the revision refers to this number.
-    private bool IsReferredTo(int number)
-    {
-        if (Refers(_rev.Trailer))
-        {
-            return true;
-        }
+    private bool IsReferredTo(int number) => (_referred ??= AllReferred()).Contains(number);
 
+    private HashSet<int> AllReferred()
+    {
+        var referred = new HashSet<int>();
+        Collect(_rev.Trailer);
         var seen = new HashSet<int>();
         for (int i = 0; i <= _rev.Index; i++)
         {
@@ -810,26 +849,21 @@ internal sealed class AddedObjects
             {
                 _ct.ThrowIfCancellationRequested();
                 WorkMeter.Charge(16);
-                if (seen.Add(n) && _doc.IsInUse(n, _rev.View) && _rev.GetObject(n) is { } o && Refers(o))
+                if (seen.Add(n) && _doc.IsInUse(n, _rev.View) && _rev.GetObject(n) is { } o)
                 {
-                    return true;
+                    Collect(o);
                 }
             }
         }
 
-        return false;
+        return referred;
 
-        bool Refers(PdfObject o)
+        void Collect(PdfObject o)
         {
             foreach (PdfReference r in ReferencesIn(o))
             {
-                if (r.Number == number)
-                {
-                    return true;
-                }
+                referred.Add(r.Number);
             }
-
-            return false;
         }
     }
 }

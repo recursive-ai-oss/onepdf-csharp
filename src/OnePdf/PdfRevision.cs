@@ -46,6 +46,14 @@ public sealed class PdfRevision
 
     internal int View => _view;
 
+    private bool _shares;
+
+    // The same revision for a walk that reads entries only through this object's Resolve: an object that no later update
+    // wrote is then loaded once for all the revisions that hold it. What it holds must not be resolved through itself.
+    internal PdfRevision Sharing() => new(_doc, Index, _view, _section) { _shares = true };
+
+    private int ViewFor(int number) => _shares ? _doc.SameObjectView(_view, number) : _view;
+
     // The entry of this revision's own cross-reference data, or null when it has none for the number.
     internal XrefEntry? Entry(int objectNumber) => _section.Entries.TryGetValue(objectNumber, out XrefEntry e) ? e : null;
 
@@ -58,7 +66,7 @@ public sealed class PdfRevision
     /// <summary>The object with this number as of this revision, or null when it is absent, free or null there.</summary>
     public PdfObject? GetObject(int objectNumber)
     {
-        PdfObject o = _doc.ResolveChain(objectNumber, _view);
+        PdfObject o = _doc.ResolveChain(objectNumber, ViewFor(objectNumber));
         return o is PdfNull ? null : o;
     }
 
@@ -74,7 +82,7 @@ public sealed class PdfRevision
         if (obj is PdfReference r)
         {
             Reads?.Add(r.Number);
-            obj = _doc.ResolveReference(r, _view);
+            obj = _doc.ResolveReference(r, ViewFor(r.Number));
         }
 
         return obj is PdfNull ? null : obj;

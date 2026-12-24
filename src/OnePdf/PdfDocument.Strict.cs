@@ -38,12 +38,11 @@ public sealed partial class PdfDocument
         return new Lexer(_source, Math.Clamp(position, 0, _source.Length), window: 4096);
     }
 
-    /// <summary>The number in the object header at a position, or -1 when there is none.</summary>
-    internal long ObjectNumberAt(long position)
+    /// <summary>Where the object header that is looked for at a position starts, past white space and comments.</summary>
+    internal long HeaderPosition(long position)
     {
         using Lexer lexer = LexerAt(position);
-        Token number = lexer.NextToken();
-        return number.Kind == TokenKind.Integer && lexer.NextToken().Kind == TokenKind.Integer && lexer.NextToken().IsKeyword("obj") ? number.Int : -1;
+        return lexer.NextToken().Start;
     }
 
     /// <summary>Whether a view's cross-reference data has an object in use under this number.</summary>
