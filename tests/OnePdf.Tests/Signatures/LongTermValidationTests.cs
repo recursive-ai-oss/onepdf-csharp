@@ -235,6 +235,45 @@ public class LongTermValidationTests
         Verdict(new Chain(1, inline).Store().Stamp().File is { } done ? Update(done, more) : [], false, "field after the stamp");
     }
 
+    // The header of these files says 1.7.
+    [Theory]
+    [MemberData(nameof(Levels))]
+    public void VersionMayBeAddedOrRaised(int level)
+    {
+        int? l = Level(level);
+        Verdict(Update(Signed(l), (1, Catalog(l, "/Version /1.7"))), true, "the header's");
+        Verdict(Update(Signed(l), (1, Catalog(l, "/Version /2.0"))), true, "added");
+        Verdict(Update(Signed(l, "/Version /1.4"), (1, Catalog(l, "/Version /2.0"))), true, "raised");
+        Verdict(Update(Signed(l), (1, Catalog(l, "/Version 30 0 R")), (30, "/2.0")), true, "own object");
+        Verdict(Update(Signed(l, "/Version 30 0 R", (30, "/1.7")), (30, "/2.0")), true, "into the signed object");
+    }
+
+    [Theory]
+    [InlineData("below-header", "", "/Version /1.6")]
+    [InlineData("lowered", "/Version /2.0", "/Version /1.7")]
+    [InlineData("raised-but-below-header", "/Version /1.4", "/Version /1.5")]
+    [InlineData("removed", "/Version /2.0", "")]
+    [InlineData("removed-low", "/Version /1.4", "")]
+    [InlineData("no-such-version", "", "/Version /1.8")]
+    [InlineData("string", "", "/Version (2.0)")]
+    [InlineData("number", "", "/Version 2.0")]
+    [InlineData("signed-junk", "/Version (x)", "/Version /2.0")]
+    public void OtherVersionChangesStayRefused(string name, string before, string after)
+    {
+        foreach (int? l in new int?[] { null, 1 })
+        {
+            Verdict(Update(Signed(l, before), (1, Catalog(l, after))), false, name);
+        }
+    }
+
+    [Fact]
+    public void ARaisedVersionMakesNothingElseAcceptable()
+    {
+        Verdict(Update(Signed(1), (1, Catalog(1, "/Version /2.0")), (7, "<< /Length 0 >>\nstream\n\nendstream")), false, "content");
+        Verdict(Update(Signed(1), (1, Catalog(1, "/Version /2.0 /OpenAction << /S /JavaScript /JS (1) >>"))), false, "action");
+        Verdict(new Chain(1, true).Store("/Version /2.0").Stamp().File, true, "with long-term validation");
+    }
+
     // A dictionary that is also something a page shows does not become free to change by being named as the extensions.
     [Fact]
     public void ExtensionsThatAreAlsoSomethingElse()

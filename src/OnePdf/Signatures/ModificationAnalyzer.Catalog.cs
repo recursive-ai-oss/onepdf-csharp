@@ -62,6 +62,28 @@ internal static partial class ModificationAnalyzer
         return added;
     }
 
+    /// <summary>
+    /// Whether the catalog's <c>/Version</c> names a version (ISO 32000-2 7.7.2) that is not below the one that held when
+    /// signed: the higher of the header's and the signed catalog's. A program that adds to a file may have to raise it.
+    /// </summary>
+    internal static bool KeepsOrRaisesVersion(string? header, PdfRevision signed, PdfObject? before, PdfRevision current, PdfObject? after)
+    {
+        PdfObject? x = Present(signed.Resolve(before));
+        if (Present(current.Resolve(after)) is not PdfName { Value: "1.0" or "1.1" or "1.2" or "1.3" or "1.4" or "1.5" or "1.6" or "1.7" or "2.0" } version
+            || (x is not null && x is not PdfName))
+        {
+            return false;
+        }
+
+        string held = header ?? string.Empty;
+        if (x is PdfName had && string.CompareOrdinal(had.Value, held) > 0)
+        {
+            held = had.Value;
+        }
+
+        return held.Length > 0 && string.CompareOrdinal(version.Value, held) >= 0;
+    }
+
     private static bool IsDeveloperEntry(PdfRevision rev, PdfObject value)
     {
         if (value is not PdfArray a)
