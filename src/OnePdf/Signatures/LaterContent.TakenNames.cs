@@ -8,13 +8,14 @@ namespace OnePdf.Internal;
 internal sealed partial class LaterContent
 {
     /// <summary>What one update adds under names in use. It depends on the two revisions alone, so it is worked out once.</summary>
-    internal sealed record NameTaking(long Cost, int[] Taken, int[] Remapped, int[] Reads, bool Complete, string? Unclear);
+    internal sealed record NameTaking(long Cost, int[] Taken, int[] Remapped, int[] Widgets, int[] Reads, bool Complete, string? Unclear);
 
     private const string UnclearName = "an added field name is not a well-formed text string";
     private const string UnclearTree = "an added field or widget is not linked to its field tree by references";
     private const string BrokenEntry = "an added field or widget has a reference that leads nowhere, kids that are no array, or parents in a loop";
 
-    private readonly record struct Entry(FieldNode Node, PdfDictionary Dictionary, bool Titled, PdfObject? Mapping, FullName? Mapped, bool MappedWild)
+    private readonly record struct Entry(FieldNode Node, PdfDictionary Dictionary, bool Titled, bool Valued, PdfObject? Mapping,
+        FullName? Mapped, bool MappedWild)
     {
         public bool Numbered => Dictionary.Reference is not null;
 
@@ -31,7 +32,7 @@ internal sealed partial class LaterContent
         public readonly HashSet<FullName> Held = [];
 
         // The dictionaries written inside a list, which have no number: how many there are of each kind.
-        public readonly Dictionary<(FullName, bool, FullName?), int> Direct = [];
+        public readonly Dictionary<(FullName, bool, bool, FullName?), int> Direct = [];
         public int Wild;
         public int DirectWild;
     }
@@ -41,6 +42,7 @@ internal sealed partial class LaterContent
     {
         public readonly SortedSet<int> Taken = [];
         public readonly SortedSet<int> Remapped = [];
+        public readonly SortedSet<int> Widgets = [];
         public string? Unclear;
     }
 
@@ -48,12 +50,14 @@ internal sealed partial class LaterContent
     /// The fields that the updates <paramref name="first"/> to <paramref name="last"/> add, or rename, to a name another field
     /// has, and those whose mapping name they add, change or remove: the number of each one's object, or of the nearest one
     /// above that has a number, else -1. Each update is held against the revision just before it.
-    /// <see cref="Unfinished"/> says when not all fields could be followed.
+    /// <see cref="Unfinished"/> says when not all fields could be followed. <c>Widgets</c> are the dictionaries without a
+    /// name of their own under the name of a field whose own <c>/V</c> an update gives, changes or takes away.
     /// </summary>
-    public (IReadOnlyCollection<int> Taken, IReadOnlyCollection<int> Remapped, string? Unclear) TakenNames(int first, int last)
+    public (IReadOnlyCollection<int> Taken, IReadOnlyCollection<int> Remapped, IReadOnlyCollection<int> Widgets, string? Unclear) TakenNames(int first, int last)
     {
         var taken = new SortedSet<int>();
         var remapped = new SortedSet<int>();
+        var widgets = new SortedSet<int>();
         string? unclear = null;
         var table = new NameTable { Reads = [] };
         Names? previous = null;
@@ -79,7 +83,7 @@ internal sealed partial class LaterContent
 
                 bool complete = after is not null && !_cutShort;
                 int[] reads = after is null ? [] : [.. before!.Reads, .. after.Reads];
-                known = new NameTaking(WorkMeter.UsedSoFar - used, [.. found.Taken], [.. found.Remapped], reads, complete, found.Unclear);
+                known = new NameTaking(WorkMeter.UsedSoFar - used, [.. found.Taken], [.. found.Remapped], [.. found.Widgets], reads, complete, found.Unclear);
                 _doc.NameTakings.TryAdd(k, known);
                 _cutShort = cutBefore;
                 previous = after;
@@ -87,12 +91,13 @@ internal sealed partial class LaterContent
 
             taken.UnionWith(known.Taken);
             remapped.UnionWith(known.Remapped);
+            widgets.UnionWith(known.Widgets);
             unclear ??= known.Unclear;
             _alsoRead.UnionWith(known.Reads);
             _cutShort |= !known.Complete;
         }
 
-        return (taken, remapped, unclear);
+        return (taken, remapped, widgets, unclear);
     }
 
     private Names? NamesIn(PdfRevision rev, int index, NameTable table)
@@ -121,7 +126,8 @@ internal sealed partial class LaterContent
 
                 PdfObject? mapping = Get(rev, d, "TM");
                 (FullName? mapped, bool wild) = MappedName(table, mapping);
-                entries.Add(new Entry(node, d, titled, mapping, mapped, wild));
+                bool valued = !titled && Get(rev, d, "V") is not (null or PdfNull);
+                entries.Add(new Entry(node, d, titled, valued, mapping, mapped, wild));
             }
         }
 
@@ -162,7 +168,7 @@ internal sealed partial class LaterContent
 
                 if (!entry.Numbered)
                 {
-                    CollectionsMarshal.GetValueRefOrAddDefault(names.Direct, (name, entry.Titled, entry.Mapped), out _)++;
+                    CollectionsMarshal.GetValueRefOrAddDefault(names.Direct, (name, entry.Titled, entry.Valued, entry.Mapped), out _)++;
                 }
             }
         }
@@ -205,10 +211,29 @@ internal sealed partial class LaterContent
     {
         var introduced = new HashSet<FullName>();
         bool introducedWild = false;
-        var matched = new Dictionary<(FullName, bool, FullName?), int>(); // direct dictionaries of the earlier revision found again
+        var matched = new Dictionary<(FullName, bool, bool, FullName?), int>(); // direct dictionaries of the earlier revision found again
         int matchedWild = 0;
         var checkedNames = new HashSet<PdfObject>(ReferenceEqualityComparer.Instance);
         var parents = new Dictionary<object, bool>(); // by dictionary: whether its parents end
+        var still = new HashSet<int>();
+        foreach (Entry entry in after.Entries)
+        {
+            if (entry.Dictionary.Reference is { } r)
+            {
+                still.Add(r.Number);
+            }
+        }
+
+        foreach (Entry gone in before.Entries)
+        {
+            WorkMeter.Charge(16);
+            if (gone.Valued && gone.Dictionary.Reference is { } r && !still.Contains(r.Number)
+                && gone.Node.Names.Exists(before.Held.Contains))
+            {
+                found.Widgets.Add(gone.Node.Number);
+            }
+        }
+
         foreach (Entry entry in after.Entries)
         {
             _ct.ThrowIfCancellationRequested();
@@ -226,7 +251,7 @@ internal sealed partial class LaterContent
                     kept = node.Names.Count > 0;
                     foreach (FullName name in node.Names)
                     {
-                        (FullName, bool, FullName?) kind = (name, entry.Titled, entry.Mapped);
+                        (FullName, bool, bool, FullName?) kind = (name, entry.Titled, entry.Valued, entry.Mapped);
                         ref int again = ref CollectionsMarshal.GetValueRefOrAddDefault(matched, kind, out _);
                         kept &= again++ < before.Direct.GetValueOrDefault(kind);
                     }
@@ -275,6 +300,21 @@ internal sealed partial class LaterContent
                 continue; // written inside a list, as before
             }
 
+            // ISO 32000-2 12.7.4.2: a widget without a /T is part of the field above it, so a /V of its own is a second value
+            // of that field. It may not be given, changed or taken away.
+            if (old is { Valued: true } was && UnderAField(was.Node))
+            {
+                if (!(entry.Valued && node.Names.TrueForAll(was.Node.Names.Contains)
+                    && Same(Get(earlier, was.Dictionary, "V"), Get(later, entry.Dictionary, "V"))))
+                {
+                    found.Widgets.Add(node.Number);
+                }
+            }
+            else if (entry.Valued && UnderAField(node))
+            {
+                found.Widgets.Add(node.Number);
+            }
+
             bool takes = false;
             if (entry.Wild)
             {
@@ -308,10 +348,29 @@ internal sealed partial class LaterContent
                 found.Taken.Add(node.Number);
             }
 
+            bool UnderAField(FieldNode widget)
+            {
+                if (widget.Wild)
+                {
+                    return before.Held.Count > 0 || before.Wild > 0;
+                }
+
+                foreach (FullName name in widget.Names)
+                {
+                    WorkMeter.Charge(16);
+                    if (before.Held.Contains(name))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
             bool Takes(FullName name)
             {
                 WorkMeter.Charge(16);
-                if (name == table.Root || (old is { } own && (own.Node.Names.Contains(name) || own.Mapped == name)))
+                if (name == table.Root || (old is { } own && ((own.Titled && own.Node.Names.Contains(name)) || own.Mapped == name)))
                 {
                     return false;
                 }

@@ -224,7 +224,7 @@ internal sealed partial class LaterContent
                 continue;
             }
 
-            if (!MayBeAdded(raw, page))
+            if (!MayBeAdded(raw, page) || HoldsValueBelow(raw))
             {
                 refused = true;
                 if (raw is PdfReference entry)
@@ -283,6 +283,55 @@ internal sealed partial class LaterContent
         ShowsNothing(_current, raw)
         || (DictionaryOf(_current, raw) is { } d && IsWidget(_current, d) && FieldType(_current, d) == "Sig" && HasPlainActions(_current, d)
             && SignatureMayShow(raw is PdfReference w ? w.Number : -1, d, page));
+
+    private static readonly string[] ValueContent = ["V", "DV", "RV"];
+    private readonly HashSet<object> _below = [];
+    private bool _valueBelow;
+
+    // A value counts the same wherever it sits: a kid, at any depth, of an added field that holds one is judged as a new field
+    // with that value would be. Each kid is looked at once, and after one has been found the answer is already open.
+    private bool HoldsValueBelow(PdfObject added)
+    {
+        if (_valueBelow || DictionaryOf(_current, added) is not { } top || Get(_current, top, "Kids") is not PdfArray first)
+        {
+            return false;
+        }
+
+        var lists = new Stack<PdfArray>();
+        lists.Push(first);
+        while (lists.Count > 0)
+        {
+            _ct.ThrowIfCancellationRequested();
+            PdfArray kids = lists.Pop();
+            for (int i = 0; i < kids.Count; i++)
+            {
+                if (--_nodes < 0)
+                {
+                    NamesToJudge = true;
+                    return true; // too many to look at
+                }
+
+                WorkMeter.Charge(64);
+                if (DictionaryOf(_current, kids.GetRaw(i)) is not { } kid || !_below.Add(Identity(kid)))
+                {
+                    continue;
+                }
+
+                if (!HasPlainActions(_current, kid) || !HasShortChain(_current, kid) || !Array.TrueForAll(ValueContent,
+                    k => _current.Resolve(Inherited(_current, kid, k)) is not { } value || (k == "V" && IsSignature(_current, kid, value))))
+                {
+                    return _valueBelow = true;
+                }
+
+                if (Get(_current, kid, "Kids") is PdfArray more)
+                {
+                    lists.Push(more);
+                }
+            }
+        }
+
+        return false;
+    }
 
     // ---- What shows -----------------------------------------------------------------------------------------------------
 
