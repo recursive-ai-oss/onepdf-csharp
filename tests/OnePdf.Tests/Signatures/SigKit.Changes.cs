@@ -558,7 +558,7 @@ internal static class ChangeCases
                     using var doc = PdfDocument.Open(f, new PdfOpenOptions { AllowEditing = true });
                     doc.Form!.FindField("Other")!.SetValue("Alice");
                     using var ms = new MemoryStream();
-                    doc.SaveIncremental(ms);
+                    doc.SaveIncremental(ms, new PdfSaveOptions { AllowBreakingCertification = true });
                     return ms.ToArray();
                 }, "Alice", "", FieldValue)),
             new("ok-second-signature", "a second signature is added", FillLevels,

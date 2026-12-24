@@ -1591,8 +1591,9 @@ internal static class ModificationAnalyzer
 
             try
             {
-                PdfSignatureVerification v = s.Verify(new PdfSignatureVerifyOptions { AnalyzeModifications = false }, _ct);
-                matches = v.ByteRange == PdfByteRangeStatus.Valid && v.CoveredRevision == k && v.Integrity == PdfCheckStatus.Valid && v.SignatureCheck == PdfCheckStatus.Valid;
+                PdfSignatureVerification v = SignatureVerifier.Verify(s, new PdfSignatureVerifyOptions { AnalyzeModifications = false }, _ct, checks: _checks);
+                matches = v.ByteRange == PdfByteRangeStatus.Valid && v.CoveredRevision == k && v.Integrity == PdfCheckStatus.Valid
+                    && (v.SignatureCheck == PdfCheckStatus.Valid || (_checks.TolerateMissingCryptography && v.NotCheckable));
             }
             catch (PdfException e) when (e is not PdfSourceChangedException)
             {

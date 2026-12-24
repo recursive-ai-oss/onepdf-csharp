@@ -26,6 +26,12 @@ internal sealed class SignatureChecks
 {
     public IReadOnlyList<PdfSignature>? Signatures { get; set; }
 
+    /// <summary>
+    /// Set where only the changes are judged (before a save): a platform without RSA or ECDSA then does not stop the check, and a
+    /// signature value it cannot check is taken to hold. Never set for a result the caller sees.
+    /// </summary>
+    public bool TolerateMissingCryptography { get; init; }
+
     /// <summary>By signature dictionary: the revision it covers when it proves its signer, else -1.</summary>
     public Dictionary<int, int> Covered { get; } = [];
 
@@ -543,7 +549,7 @@ internal sealed partial class LaterContent
                 {
                     if (s.Kind == PdfSignatureKind.Signature && s.Dictionary.Reference?.Number == number)
                     {
-                        PdfSignatureVerification v = SignatureVerifier.Verify(s, _options, _ct, compareRevisions: false);
+                        PdfSignatureVerification v = SignatureVerifier.Verify(s, _options, _ct, compareRevisions: false, checks: _checks);
                         if (v.ProvesSigner && v.CoveredRevision >= 0 && v.CoveredRevision < _revs.Count)
                         {
                             covered = v.CoveredRevision;

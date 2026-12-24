@@ -109,8 +109,8 @@ public sealed partial class PdfDocument
     /// <returns>The field name and the sizes, useful for tuning <see cref="PdfSigningOptions.ContentsReserve"/>.</returns>
     /// <exception cref="InvalidOperationException">The document was not opened with <see cref="PdfOpenOptions.AllowEditing"/>.</exception>
     /// <exception cref="PdfSigningException">The credential, field, timestamp or reserved space is unusable, the document has no page for a new field
-    /// (<see cref="PdfSigningError.NoPage"/>), or it is certified with <see cref="PdfCertificationLevel.NoChanges"/>
-    /// (<see cref="PdfSigningError.CertificationForbidsChanges"/>); see <see cref="PdfSigningException.Reason"/>.</exception>
+    /// (<see cref="PdfSigningError.NoPage"/>), or a certification at <see cref="PdfCertificationLevel.NoChanges"/> or a field lock of
+    /// an earlier signature forbids it (<see cref="PdfSigningError.CertificationForbidsChanges"/>); see <see cref="PdfSigningException.Reason"/>.</exception>
     /// <exception cref="ArgumentException">An option is out of range (page index of a non-empty document, reserve, rectangle), or the stream is not writable.</exception>
     /// <exception cref="PdfFormatException">The file was rebuilt by scanning on open, so there is nothing to chain an update to.</exception>
     /// <exception cref="OperationCanceledException">Cancelled.</exception>
@@ -175,6 +175,7 @@ public sealed partial class PdfDocument
             PageIndex = options.PageIndex,
             Hash = options.Hash,
             Reserve = options.ContentsReserve ?? DefaultTimestampReserve,
+            AllowBreaking = options.AllowBreakingCertification,
         };
         (byte[] buffer, int length, PdfSigningResult result) = Execute(job, cancellationToken);
         output.Write(buffer, 0, length);
@@ -269,6 +270,7 @@ public sealed partial class PdfDocument
             PageIndex = options.PageIndex,
             Hash = options.Hash,
             Reserve = reserve,
+            AllowBreaking = options.AllowBreakingCertification,
         };
         (byte[] buffer, int length, PdfSigningResult r) = Execute(job, ct);
         return (buffer, length, new PdfSignaturePlaceholder(r.FieldName, job.HoleStart, job.HoleEnd, reserve, length, options.Hash, job.Digest!));
@@ -310,6 +312,9 @@ public sealed partial class PdfDocument
 
         public int Reserve { get; init; }
 
+        /// <summary>The caller asked to write even what a certification or a lock forbids.</summary>
+        public bool AllowBreaking { get; init; }
+
         /// <summary>True for a placeholder-only update: the caller builds the CMS.</summary>
         public bool Placeholder { get; init; }
 
@@ -343,6 +348,7 @@ public sealed partial class PdfDocument
             PageIndex = options.PageIndex,
             Hash = options.Hash,
             Reserve = reserve,
+            AllowBreaking = options.AllowBreakingCertification,
         };
         return Execute(job, ct);
     }
@@ -370,6 +376,7 @@ public sealed partial class PdfDocument
             throw new PdfFormatException("The file was rebuilt by scanning, so there is no cross-reference section to chain a signature update to; save it with Save and sign the result.");
         }
 
+        SignaturesAtRisk = [];
         IReadOnlyList<PdfSignature> existing = GetSignatures();
         PdfSigningOptions? so = job.Options;
         (PdfFormField? field, string resolvedName) = ResolveField(job, existing.Count);
@@ -408,6 +415,12 @@ public sealed partial class PdfDocument
                 "The document is certified with permission level 1 (no changes), which does not allow another signature; set PdfSigningOptions.AllowBreakingCertification to sign anyway.");
         }
 
+        EarlierSignatures earlier = ReadEarlierSignatures(ct);
+        if (!job.AllowBreaking)
+        {
+            RefuseForbiddenSignature(earlier, job, ct);
+        }
+
         if (so?.Rectangle is { } r && (!double.IsFinite(r.Left + r.Bottom + r.Right + r.Top)))
         {
             throw new ArgumentException("The signature rectangle must be finite.");
@@ -428,7 +441,7 @@ public sealed partial class PdfDocument
         }
 
         var ms = new MemoryStream(checked((int)Math.Min(int.MaxValue - 1, originalLength + (1 << 16) + (job.Reserve * 2L))));
-        SaveIncremental(ms, null, ct);
+        AppendUpdate(ms, new PdfSaveOptions(), ct);
         ct.ThrowIfCancellationRequested();
         if (!ms.TryGetBuffer(out ArraySegment<byte> segment) || segment.Array is null)
         {
@@ -490,6 +503,15 @@ public sealed partial class PdfDocument
         string tail = string.Create(CultureInfo.InvariantCulture, $"{lt,-10} {gt + 1,-10} {second,-10}]");
         Encoding.ASCII.GetBytes(tail, buffer.AsSpan(rangeAt + marker.Length - 33, tail.Length));
 
+        // Whether a certification or a lock forbids the update is decided by the signature check on the update as written; a signer is
+        // not asked for a signature that would be refused. A time-stamp is checked with its token, which is what tells it apart.
+        bool refusable = earlier.Protects && !job.AllowBreaking;
+        AtRisk atRisk = AtRisk.None;
+        if (earlier.Signatures.Count > 0 && !job.IsDocumentTimestamp)
+        {
+            atRisk = AssessUpdate(earlier, buffer.AsMemory(0, length), refusable, ct);
+        }
+
         byte[] digest = HashRanges(buffer, lt, gt + 1, length, job.Hash);
         ct.ThrowIfCancellationRequested();
         if (job.Placeholder)
@@ -497,6 +519,7 @@ public sealed partial class PdfDocument
             job.HoleStart = lt;
             job.HoleEnd = gt + 1;
             job.Digest = digest;
+            Report(atRisk);
             return (buffer, length, new PdfSigningResult(fieldName, job.Reserve, 0, length, false));
         }
 
@@ -525,6 +548,13 @@ public sealed partial class PdfDocument
             buffer[lt + 1 + (2 * i)] = (byte)digits[cms[i] >> 4];
             buffer[lt + 2 + (2 * i)] = (byte)digits[cms[i] & 15];
         }
+
+        if (earlier.Signatures.Count > 0 && job.IsDocumentTimestamp)
+        {
+            atRisk = AssessUpdate(earlier, buffer.AsMemory(0, length), refusable, ct);
+        }
+
+        Report(atRisk);
 
         return (buffer, length, new PdfSigningResult(fieldName, job.Reserve, cms.Length, length, job.Timestamp is not null));
     }
@@ -555,6 +585,30 @@ public sealed partial class PdfDocument
         h.Append(buffer.AsSpan(0, holeStart));
         h.Append(buffer.AsSpan(holeEnd, length - holeEnd));
         return h.GetHashAndReset();
+    }
+
+    // What can be refused before the document is touched: any further signature at level 1, and what was changed before this call.
+    // A document time-stamp is not a change in the sense of DocMDP (ISO 32000-2 12.8.4). The rest is left to the check of the
+    // finished update.
+    private void RefuseForbiddenSignature(EarlierSignatures earlier, SigningJob job, CancellationToken ct)
+    {
+        if (!job.IsDocumentTimestamp && earlier.Level == 1)
+        {
+            throw Forbidden($"A further signature is not allowed by {earlier.Rule}");
+        }
+
+        if (!earlier.Protects)
+        {
+            return;
+        }
+
+        CreationState.FinishFonts(this);
+        if (DirtyNumbers().Length > 0)
+        {
+            var changed = new MemoryStream();
+            AppendUpdate(changed, new PdfSaveOptions(), ct);
+            RefuseForbiddenUpdate(earlier, changed.GetBuffer().AsMemory(0, checked((int)changed.Length)), ct);
+        }
     }
 
     // The existing unsigned signature field to use (or null with the name of a new one). Checks the name before anything is changed.

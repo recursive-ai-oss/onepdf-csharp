@@ -359,6 +359,25 @@ appends to `/Annots` and `/Fields`, `/SigFlags`) made by an update that holds a 
 certification stays valid. Only those changes: a form value, a non-signature field or an annotation in the same update is still flagged,
 and a regular signature added at P=1 (with `AllowBreakingCertification`) is flagged.
 
+**What is refused on a certified or locked document.** `SaveIncremental`, `Sign`, `AddSignaturePlaceholder` and
+`AddDocumentTimestamp` run the signature check on the update before writing it. With a certification, or a field lock with `/P`,
+they refuse what the check would then call forbidden. With a lock without `/P` they refuse only what touches a locked field; other
+changes are written, also those the check refuses on any signed file, such as new page content. What the check only can't confirm
+is not refused. The update is compared with the newest signature that still holds, which is checked under every earlier lock and
+the certification; the cost of a save therefore does not grow with the number of signatures. Nothing is written when a call is refused. Each of the three options classes has `AllowBreakingCertification` to
+write anyway. Signing that is refused after the update was built leaves the document used: open it again to retry. A full `Save`
+breaks every signature and is not checked.
+
+**Warning when a signature loses its result.** An update can also cost an earlier signature its good result without being refused:
+new page content on a file that is neither certified nor locked, a change that the check can only call unchecked, or a file whose
+structure the check cannot account for once something is appended. `SaveIncremental`, `Sign`, `AddSignaturePlaceholder` and
+`AddDocumentTimestamp` then list those signatures in `PdfDocument.SignaturesAtRisk` and add a warning to `Diagnostics`; the file is
+written all the same, also in strict mode. Read the property right after the call. A signature that was not good before the call is not
+listed. Comparing the update costs about as much as verifying one signature of the file.
+
+None of this needs RSA or ECDSA. On a platform without them (a browser) the changes alone decide, as if the signatures were intact,
+for the refusal and the warning alike.
+
 **Documents with no pages.** A new signature field is a widget annotation on a page, even an invisible one, so a document whose page
 tree is empty is refused with `PdfSigningError.NoPage` by `Sign`, `AddSignaturePlaceholder` and `AddDocumentTimestamp`. Signing an
 existing unsigned signature field (`FieldName`) does not need a page and still works. A `PageIndex` outside a document that has
