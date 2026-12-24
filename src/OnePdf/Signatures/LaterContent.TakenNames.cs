@@ -396,6 +396,11 @@ internal sealed partial class LaterContent
             }
         }
 
+        if (d.WrittenNullParent)
+        {
+            return false;
+        }
+
         if (d.GetRaw("Kids") is not { } raw)
         {
             return !d.WrittenNullKids;

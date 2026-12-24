@@ -28,6 +28,24 @@ public sealed partial class PdfDocument
         };
     }
 
+    /// <summary>Where in the source an offset written in the file points.</summary>
+    internal long FilePosition(long offset) => offset + _bias;
+
+    /// <summary>A lexer of the source at a position; the caller disposes it.</summary>
+    internal Lexer LexerAt(long position)
+    {
+        _source.EnsureUnchanged();
+        return new Lexer(_source, Math.Clamp(position, 0, _source.Length), window: 4096);
+    }
+
+    /// <summary>The number in the object header at a position, or -1 when there is none.</summary>
+    internal long ObjectNumberAt(long position)
+    {
+        using Lexer lexer = LexerAt(position);
+        Token number = lexer.NextToken();
+        return number.Kind == TokenKind.Integer && lexer.NextToken().Kind == TokenKind.Integer && lexer.NextToken().IsKeyword("obj") ? number.Int : -1;
+    }
+
     /// <summary>Whether a view's cross-reference data has an object in use under this number.</summary>
     internal bool IsInUse(int number, int view) => LookupEntry(view, number) is { Type: not 0 };
 

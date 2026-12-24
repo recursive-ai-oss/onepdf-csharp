@@ -250,6 +250,7 @@ internal static class ModificationAnalyzer
         try
         {
             RefuseTakenNames(new LaterContent(doc, signed, newest, revs, options, checks, ct), r, revs, changes, alsoRead, gaveUp);
+            AccountForAddedObjects(new AddedObjects(doc, revs, ct), r, changes, gaveUp);
         }
         catch (PdfException e) when (e is not PdfSourceChangedException)
         {
@@ -291,6 +292,24 @@ internal static class ModificationAnalyzer
         v.Coverage = changes.Exists(static c => !c.Allowed) ? PdfSignatureCoverage.EarlierRevisionDisallowedChanges
             : gaveUp.Count > 0 ? PdfSignatureCoverage.Unknown
             : PdfSignatureCoverage.EarlierRevisionAllowedChanges;
+    }
+
+    // An object that an update adds and that no understood change accounts for leaves the result open.
+    private static void AccountForAddedObjects(AddedObjects added, int r, List<PdfSignatureChange> changes, List<string> gaveUp)
+    {
+        var emptyForms = new HashSet<int>();
+        if (added.FirstUnaccounted(r, emptyForms) is >= 0 and var number)
+        {
+            gaveUp.Add("an object was added that no change the check understands accounts for (object " + number + ")");
+        }
+
+        for (int i = 0; i < changes.Count && emptyForms.Count > 0; i++)
+        {
+            if (changes[i].Allowed && emptyForms.Contains(changes[i].ObjectNumber))
+            {
+                changes[i] = changes[i] with { Description = "new object: an empty form that nothing refers to" };
+            }
+        }
     }
 
     private static void RefuseTakenNames(LaterContent later, int r, IReadOnlyList<PdfRevision> revs,

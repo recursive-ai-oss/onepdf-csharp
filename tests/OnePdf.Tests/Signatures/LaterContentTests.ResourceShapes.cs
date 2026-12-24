@@ -38,7 +38,7 @@ public partial class LaterContentTests
         foreach (string? before in new[] { null, "<< >>" })
         {
             byte[] file = SignedFieldWithAppearance(before);
-            Expect(Enum.Parse<Verdict>(expected), Update(file, (5, ResourceForm(dr)), (14, StreamWithFont)));
+            Expect(Enum.Parse<Verdict>(expected), Update(file, [(5, ResourceForm(dr)), .. OnlyIfNamed(dr, (14, StreamWithFont))]));
         }
     }
 

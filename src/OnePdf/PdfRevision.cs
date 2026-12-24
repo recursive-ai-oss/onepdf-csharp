@@ -46,6 +46,9 @@ public sealed class PdfRevision
 
     internal int View => _view;
 
+    // The entry of this revision's own cross-reference data, or null when it has none for the number.
+    internal XrefEntry? Entry(int objectNumber) => _section.Entries.TryGetValue(objectNumber, out XrefEntry e) ? e : null;
+
     /// <summary>The catalog as of this revision, or null if it does not resolve to a dictionary.</summary>
     public PdfDictionary? Catalog => Resolve(_section.Trailer.GetRaw("Root") ?? _doc.Trailer.GetRaw("Root")) as PdfDictionary;
 

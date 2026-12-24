@@ -48,7 +48,7 @@ public class WorkBudgetTests
         rows.Append($"01{xref:X8}0000");
         string tail = $"91 0 obj\n<< /Type /XRef /Size 400 /Root 1 0 R /Prev {SignedPdf.LastStartXref(file)} /W [1 4 2] /Index [90 1 100 {Members} 91 1] /Filter /ASCIIHexDecode /Length {rows.Length + 1} >>\nstream\n{rows}>\nendstream\nendobj\nstartxref\n{xref}\n%%EOF\n";
         byte[] signed = SignedPdf.SignWith([.. file, .. Encoding.Latin1.GetBytes("\n" + container + tail)], Pki.RsaSigner, new CmsSpec { Cades = false });
-        return SignedPdf.Append(signed, new Dictionary<int, string> { [300] = "<< >>" }, 400);
+        return SignedPdf.Append(signed, new Dictionary<int, string> { [1] = "<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R /DSS 300 0 R >>", [300] = "<< >>" }, 400);
     }
 
     private static PdfSignatureVerification Verify(byte[] file, long cacheBytes, long? budget = null)

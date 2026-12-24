@@ -8,6 +8,9 @@ namespace OnePdf.Tests.Signatures;
 /// </summary>
 public partial class LaterContentTests
 {
+    // A catalog that holds the object as validation data: an added object has to be accounted for by something.
+    private static (int, string) Holding(int number) => (1, $"<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R /DSS {number} 0 R >>");
+
     private static void ExpectUnknownOrNot(bool unknown, byte[] file)
     {
         foreach (bool option in new[] { false, true })
@@ -59,7 +62,7 @@ public partial class LaterContentTests
     public void ASignedObjectThatNeedsRepair(string body, bool unknown)
     {
         byte[] file = Signed(0, (20, body));
-        ExpectUnknownOrNot(unknown, Update(file, (95, "<< >>"))); // a number that no body refers to
+        ExpectUnknownOrNot(unknown, Update(file, Holding(95), (95, "<< >>"))); // a number that no body refers to
     }
 
     // An update supplies an object that a signed object already referred to, so that object now reads differently.
@@ -70,7 +73,7 @@ public partial class LaterContentTests
     public void ASignedReferenceToAnObjectAddedLater(string body, bool unknown)
     {
         byte[] file = Signed(0, (20, body));
-        ExpectUnknownOrNot(unknown, Update(file, (90, "<< >>")));
+        ExpectUnknownOrNot(unknown, Update(file, Holding(90), (90, "<< >>")));
     }
 
     // A field whose parent the signed file does not hold: the update supplies it, with entries that count for the field.
@@ -113,7 +116,7 @@ public partial class LaterContentTests
     public void ADictionaryFarUpThatNeedsRepairIsSeen(int levels)
     {
         byte[] sound = SignedChain(levels);
-        ExpectUnknownOrNot(false, Update(sound, Sized(levels), (95, "<< >>")));
+        ExpectUnknownOrNot(false, Update(sound, Sized(levels), Holding(95), (95, "<< >>")));
 
         // The update changes the widget at the bottom; what is wrong lies at the very top.
         byte[] broken = SignedChain(levels, top: "/Q x");
@@ -249,7 +252,7 @@ public partial class LaterContentTests
     public void AKeyRepeatedAfterALongEntryIsCheckedQuickly(string last, bool unknown)
     {
         string body = "<< /K" + new string(' ', 200_000) + "1" + string.Concat(Enumerable.Repeat(" /K 1", 20_000)) + last + " >>";
-        byte[] file = Update(Signed(0, (20, "<< >>")), (90, body));
+        byte[] file = Update(Signed(0, (20, "<< >>")), Holding(90), (90, body));
         var clock = Stopwatch.StartNew();
         ExpectUnknownOrNot(unknown, file);
         Assert.True(clock.Elapsed < LockLimit, $"took {clock.Elapsed}");

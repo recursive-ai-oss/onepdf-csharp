@@ -47,6 +47,10 @@ public partial class LaterContentTests
     private static byte[] Add(byte[] file, params string[] annots) => Update(file,
         [(3, Page(SignedAnnots + string.Concat(annots.Select(static (_, i) => $" {40 + i} 0 R")))), .. annots.Select(static (a, i) => (40 + i, a))]);
 
+    // The object, only where 'by' refers to it: an added object that nothing accounts for leaves the result open.
+    private static IEnumerable<(int Number, string Body)> OnlyIfNamed(string by, (int Number, string Body) item) =>
+        by.Contains($"{item.Number} 0 R", StringComparison.Ordinal) ? [item] : [];
+
     private static string Dump(PdfSignatureVerification v) =>
         $"{v.Coverage}: " + string.Join(" | ", v.Changes.Select(static c => $"{c.ObjectNumber} {c.Category} {c.Allowed} {c.IsUncheckedVisibleContent} {c.Description}"))
         + " / " + string.Join(" ", v.Warnings);
@@ -86,7 +90,7 @@ public partial class LaterContentTests
     {
         foreach (int level in new[] { 0, 2, 3 })
         {
-            byte[] file = Update(Signed(level), (3, Page(SignedAnnots + " 40 0 R")), (5, Form(Fields + " 40 0 R")), (40, Text("New", extra)), (41, Appearance("")));
+            byte[] file = Update(Signed(level), [(3, Page(SignedAnnots + " 40 0 R")), (5, Form(Fields + " 40 0 R")), (40, Text("New", extra)), .. OnlyIfNamed(extra, (41, Appearance("")))]);
             Expect(accepted ? Verdict.Accepted : Verdict.Unchecked, file);
         }
     }
@@ -121,8 +125,8 @@ public partial class LaterContentTests
     [InlineData("Squiggly", "")]
     [InlineData("Caret", "")]
     public void AddedMarkupIsNotChecked(string subtype, string extra) =>
-        Expect(Verdict.Unchecked, Update(Signed(), (3, Page(SignedAnnots + " 40 0 R")), (40, Markup(subtype, extra)),
-            (41, Appearance("1 1 0 rg 0 0 90 20 re f"))));
+        Expect(Verdict.Unchecked, Update(Signed(), [(3, Page(SignedAnnots + " 40 0 R")), (40, Markup(subtype, extra)),
+            .. OnlyIfNamed(extra, (41, Appearance("1 1 0 rg 0 0 90 20 re f")))]));
 
     [Theory]
     [InlineData("false", true)]
@@ -524,19 +528,23 @@ public partial class LaterContentTests
         Assert.Contains(v.Changes, static c => c.ObjectNumber == 40 && c.Category == PdfChangeCategory.NewSignature && c.IsUncheckedVisibleContent);
     }
 
+    private const string Unreferred = "new object that nothing refers to";
+
     // ---- Descriptions that applications match on ------------------------------------------------------------------------
 
     [Theory]
     [InlineData("new object: signature widget")]
-    [InlineData("new object that nothing refers to")]
+    [InlineData(Unreferred)]
     [InlineData("signature fields were added to the page's annotation list")]
     [InlineData("signature fields were added to the form's field list")]
     public void DescriptionsStayAsTheyWere(string description)
     {
         byte[] file = SignedPdf.AppendDocumentTimestamp(Signed(), DateTimeOffset.UtcNow,
-            new Dictionary<int, string> { [3] = Page(SignedAnnots + " 13 0 R"), [50] = "<< >>" });
+            description == Unreferred
+                ? new Dictionary<int, string> { [3] = Page(SignedAnnots + " 13 0 R"), [50] = "<< >>" }
+                : new Dictionary<int, string> { [3] = Page(SignedAnnots + " 13 0 R") });
         PdfSignatureVerification v = SignedPdf.VerifyOne(file);
-        Assert.True(v.IsValid, Dump(v));
+        Assert.True(v.IsValid == (description != Unreferred), Dump(v));
         Assert.Contains(v.Changes, c => c.Description.Contains(description, StringComparison.Ordinal));
     }
 }

@@ -234,6 +234,11 @@ Flate-compressed form of up to 1 MiB decoded. Anything the check doesn't know co
 - Entries removed, replaced or reordered in a page's `/Annots` or the form's `/Fields` are refused, apart from removing entries that
   showed nothing where the level allows it.
 
+**Added objects** have to be accounted for: each object that an update adds must be reached, in that update, through the entries
+that an understood change brings with it (information, metadata, validation data, form fields, annotations, signatures and
+appearances with their resources). Otherwise the result is unknown. An empty form and a leftover cross-reference stream that
+nothing names, as some writers leave behind, are accepted.
+
 New objects take the category of the changed object that refers to them. Each `PdfSignatureChange` has the object number, a
 `PdfChangeCategory` (`FormFieldValue`, `NewSignature`, `Annotation`, `PageContent`, `ValidationData`, `Other`), whether it is allowed,
 whether it is unchecked visible content, and a reason.

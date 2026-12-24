@@ -148,6 +148,7 @@ public partial class LaterContentTests
     [InlineData("/Parent 40 0 R")]
     [InlineData("/Parent 41 0 R")] // two that are each other's parent
     [InlineData("/Kids null")]
+    [InlineData("/Parent null")]
     [InlineData("/Kids 99 0 R")]
     [InlineData("/Kids 41 0 R")]
     [InlineData("/Kids [99 0 R]")]

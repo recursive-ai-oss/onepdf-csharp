@@ -273,8 +273,9 @@ internal sealed class ObjectParser
         }
         else
         {
-            // A null reads as no entry. The signature check also asks whether kids were written that way.
+            // A null reads as no entry. The signature check also asks whether these two were written that way.
             f.Dict!.WrittenNullKids |= f.Key == "Kids";
+            f.Dict.WrittenNullParent |= f.Key == "Parent";
             if (_keepSpelling)
             {
                 SourceSpelling.Null(f.Dict!, f.Key);
