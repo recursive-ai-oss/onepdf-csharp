@@ -34,6 +34,7 @@ internal sealed class AddedObjects
     private const int MaxChain = 32;
 
     private static readonly string[] LeftoverXrefKeys = ["Type", "Size", "Index", "W", "Prev", "Root", "Info", "ID", "Encrypt", "Length", "Filter", "DecodeParms"];
+    private static readonly string[] DecodingKeys = ["Filter", "DecodeParms", "W", "Index", "Size"];
     private static readonly string[] TrailerKeys = ["Root", "Info", "ID", "Encrypt", "Prev", "Size"];
 
     private readonly PdfDocument _doc;
@@ -46,7 +47,14 @@ internal sealed class AddedObjects
     private readonly HashSet<(object, Kind, bool)> _seen = [];
     private readonly HashSet<object> _scanned = [];
     private readonly Stack<(PdfObject Raw, Kind As, bool Explains)> _work = new();
-    private HashSet<int>? _referred; // every number that something in the revision refers to, collected once it is asked
+    // Worked out for a revision once it is first asked for, however many objects ask.
+    private HashSet<int>? _referred; // every number that something in the revision refers to
+    private HashSet<long>? _namedSections; // where a startxref, /Prev or /XRefStm of any revision points
+    private Dictionary<long, (long Type, long Second, long Third)>? _table; // the update's classic table as written
+    private bool _tableRead;
+
+    // What the rows of a leftover cross-reference stream say against the table, by how they are stored: many may be copies.
+    private readonly Dictionary<string, long?> _rows = [];
 
     public AddedObjects(PdfDocument doc, IReadOnlyList<PdfRevision> revs, CancellationToken ct)
     {
@@ -116,6 +124,10 @@ internal sealed class AddedObjects
     {
         _rev = _revs[k].Sharing();
         _referred = null;
+        _namedSections = null;
+        _table = null;
+        _tableRead = false;
+        _rows.Clear();
         _found.Clear();
         _seen.Clear();
         _scanned.Clear();
@@ -600,13 +612,9 @@ internal sealed class AddedObjects
         }
 
         long at = _doc.FilePosition(own.A);
-        foreach (PdfRevision rev in _revs)
+        if ((_namedSections ??= NamedSections()).Contains(at))
         {
-            WorkMeter.Charge(16);
-            if (rev.XrefOffset == at || (rev.Trailer.Get("XRefStm") is PdfInteger hybrid && hybrid.Value == own.A))
-            {
-                return false;
-            }
+            return false;
         }
 
         PdfDictionary d = stream.Dictionary;
@@ -629,13 +637,82 @@ internal sealed class AddedObjects
             }
         }
 
-        var memo = new PdfDocument.StrictMemo();
-        if (_doc.CheckWriting(number, _rev.View, memo) != RepairKinds.None
-            || stream.DecodeAtMost(LaterContentLimits.MaxAppearanceBytes, _ct) is not { } data
-            || TableAt(_rev.XrefOffset) is not { } table
-            || _rev.Resolve(d.GetRaw("W")) is not PdfArray { Count: 3 } w || _rev.Resolve(d.GetRaw("Size")) is not PdfInteger size)
+        if (_doc.CheckWriting(number, _rev.View, new PdfDocument.StrictMemo()) != RepairKinds.None || Table() is not { } table)
         {
             return false;
+        }
+
+        // Every number of the table is listed, apart from the stream's own.
+        ReadOnlyMemory<byte> stored = stream.GetRawBytes();
+        WorkMeter.Charge(stored.Length);
+        var rowsKey = new System.Text.StringBuilder(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stored.Span)));
+        foreach (string name in DecodingKeys)
+        {
+            rowsKey.Append('/').Append(Spelled(d.GetRaw(name)));
+        }
+
+        if (!_rows.TryGetValue(rowsKey.ToString(), out long? missing))
+        {
+            missing = Unlisted(stream, table);
+            _rows.Add(rowsKey.ToString(), missing);
+        }
+
+        return missing is { } left && (left < 0 || left == number) && !IsReferredTo(number);
+    }
+
+    // A value of the dictionary as far as it says how the rows are read.
+    private string Spelled(PdfObject? value)
+    {
+        var text = new System.Text.StringBuilder();
+        var inside = new Stack<PdfObject?>();
+        inside.Push(value);
+        while (inside.Count > 0)
+        {
+            PdfObject? o = _rev.Resolve(inside.Pop());
+            WorkMeter.Charge(16);
+            switch (o)
+            {
+                case PdfArray a:
+                    text.Append('[').Append(a.Count);
+                    for (int i = a.Count - 1; i >= 0; i--)
+                    {
+                        inside.Push(a.GetRaw(i));
+                    }
+
+                    break;
+                case PdfDictionary d:
+                    text.Append('<').Append(d.Count);
+                    foreach (KeyValuePair<string, PdfObject> kv in d.Entries)
+                    {
+                        text.Append(' ').Append(kv.Key.Length).Append(':').Append(kv.Key);
+                        inside.Push(kv.Value);
+                    }
+
+                    break;
+                case PdfInteger i:
+                    text.Append(' ').Append(i.Value);
+                    break;
+                case PdfName n:
+                    text.Append('n').Append(n.Value.Length).Append(':').Append(n.Value);
+                    break;
+                default:
+                    text.Append(o is null ? "-" : o.ToString());
+                    break;
+            }
+        }
+
+        return text.ToString();
+    }
+
+    // The number of the table that the rows leave out, -1 when they list all of it, or null when they say something else than
+    // the table or leave out more.
+    private long? Unlisted(PdfStream stream, Dictionary<long, (long Type, long Second, long Third)> table)
+    {
+        PdfDictionary d = stream.Dictionary;
+        if (stream.DecodeAtMost(_doc.Limits.MaxDecodedStreamBytes, _ct) is not { } data
+            || _rev.Resolve(d.GetRaw("W")) is not PdfArray { Count: 3 } w || _rev.Resolve(d.GetRaw("Size")) is not PdfInteger size)
+        {
+            return null;
         }
 
         WorkMeter.Charge(data.Length);
@@ -644,7 +721,7 @@ internal sealed class AddedObjects
         {
             if (_rev.Resolve(w.GetRaw(i)) is not PdfInteger { Value: >= 0 and <= 8 } width)
             {
-                return false;
+                return null;
             }
 
             widths[i] = (int)width.Value;
@@ -653,7 +730,7 @@ internal sealed class AddedObjects
         int length = widths[0] + widths[1] + widths[2];
         if (length == 0 || data.Length % length != 0)
         {
-            return false;
+            return null;
         }
 
         var ranges = new List<(long First, long Count)>();
@@ -661,7 +738,7 @@ internal sealed class AddedObjects
         {
             if (raw is not PdfArray index || index.Count % 2 != 0)
             {
-                return false;
+                return null;
             }
 
             WorkMeter.Charge(16L * index.Count);
@@ -670,7 +747,7 @@ internal sealed class AddedObjects
                 if (_rev.Resolve(index.GetRaw(i)) is not PdfInteger { Value: >= 0 and <= int.MaxValue } first
                     || _rev.Resolve(index.GetRaw(i + 1)) is not PdfInteger { Value: >= 0 and <= int.MaxValue } count)
                 {
-                    return false;
+                    return null;
                 }
 
                 ranges.Add((first.Value, count.Value));
@@ -687,7 +764,7 @@ internal sealed class AddedObjects
         {
             if (count > rest.Length / length)
             {
-                return false;
+                return null;
             }
 
             for (long n = first; n < first + count; n++, rest = rest[length..])
@@ -698,14 +775,58 @@ internal sealed class AddedObjects
                 if (!listed.Add(n) || !table.TryGetValue(n, out (long Type, long Second, long Third) entry)
                     || entry.Type != type || entry.Second != second || (entry.Third != third && !(n == 0 && type == 0)))
                 {
-                    return false;
+                    return null;
                 }
             }
         }
 
-        // Every number of the table is listed, apart from the stream's own.
-        return rest.IsEmpty && listed.Count == table.Count - (listed.Contains(number) || !table.ContainsKey(number) ? 0 : 1)
-            && !IsReferredTo(number);
+        if (!rest.IsEmpty || listed.Count < table.Count - 1)
+        {
+            return null;
+        }
+
+        if (listed.Count == table.Count)
+        {
+            return -1;
+        }
+
+        WorkMeter.Charge(16L * table.Count);
+        foreach (long n in table.Keys)
+        {
+            if (!listed.Contains(n))
+            {
+                return n;
+            }
+        }
+
+        return null;
+    }
+
+    private HashSet<long> NamedSections()
+    {
+        var named = new HashSet<long>();
+        foreach (PdfRevision rev in _revs)
+        {
+            WorkMeter.Charge(16);
+            named.Add(rev.XrefOffset);
+            if (rev.Trailer.Get("XRefStm") is PdfInteger { Value: >= 0 } hybrid)
+            {
+                named.Add(_doc.FilePosition(hybrid.Value));
+            }
+        }
+
+        return named;
+    }
+
+    private Dictionary<long, (long Type, long Second, long Third)>? Table()
+    {
+        if (!_tableRead)
+        {
+            _table = TableAt(_rev.XrefOffset);
+            _tableRead = true;
+        }
+
+        return _table;
     }
 
     private static long Field(ReadOnlySpan<byte> bytes)
