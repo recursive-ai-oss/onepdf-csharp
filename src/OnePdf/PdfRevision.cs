@@ -73,6 +73,9 @@ public sealed class PdfRevision
     /// <summary>The object as written: one that is only a reference to another is not followed.</summary>
     internal PdfObject GetUnresolved(int objectNumber) => _doc.ResolveObject(objectNumber, _view);
 
+    // The object as written, like GetUnresolved, shared with the earlier revisions that read it the same.
+    internal PdfObject GetWritten(int objectNumber) => _doc.ResolveObject(objectNumber, ViewFor(objectNumber));
+
     // While set, the numbers of the objects followed here are noted in it.
     internal HashSet<int>? Reads { get; set; }
 

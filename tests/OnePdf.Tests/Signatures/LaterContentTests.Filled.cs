@@ -157,4 +157,55 @@ public partial class LaterContentTests
             Assert.False(lenient.IsValid, Dump(lenient));
         }
     }
+
+    // Each object of the chain is only a reference to the next; the last one is the number that the update writes.
+    [Theory]
+    [InlineData(new[] { 89, 90 }, false)]
+    [InlineData(new[] { 90, 89 }, false)]
+    [InlineData(new[] { 87, 88, 89, 90 }, false)]
+    [InlineData(new[] { 90, 89, 88, 87 }, false)]
+    [InlineData(new[] { 89, 90 }, true)]
+    [InlineData(new[] { 87, 88, 89, 90 }, true)]
+    public void ANumberReachedThroughReferencesIsNotJudged(int[] chain, bool loop)
+    {
+        foreach (string kind in new[] { "value", "shared", "fieldentry", "indirectfields", "widgetap", "annots", "mediabox", "needappearances" })
+        {
+            foreach (bool isNull in new[] { true, false })
+            {
+                foreach (int level in new[] { 0, 2 })
+                {
+                    Check(kind, level, chain, loop, isNull);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void ALongChainOfReferencesIsNotJudged() => Check("value", 0, [.. Enumerable.Range(200, 2000)], false, true);
+
+    private static void Check(string kind, int level, int[] chain, bool loop, bool isNull)
+    {
+        var objects = Holding(kind, $"{chain[0]} 0 R").ToDictionary(static o => o.Number, static o => o.Body);
+        for (int i = 0; i + 1 < chain.Length; i++)
+        {
+            objects[chain[i]] = $"{chain[i + 1]} 0 R";
+        }
+
+        int end = chain[^1];
+        if (loop)
+        {
+            objects[end] = $"{chain[0]} 0 R";
+        }
+        else if (isNull)
+        {
+            objects[end] = "null";
+        }
+
+        var options = new SignedPdf.Options { CertifyLevel = level > 0 ? level : null, ExtraObjects = objects };
+        byte[] signed = SignedPdf.SignWith(SignedPdf.BaseFile(options, out _), Pki.RsaSigner, new CmsSpec { Cades = false });
+        var (strict, lenient) = VerifyBoth(Update(signed, (end, Content(kind))));
+        string where = $"{kind} L{level} loop={loop} null={isNull}: {Dump(strict)}";
+        Assert.True(!strict.IsValid && !lenient.IsValid, where);
+        Assert.True(strict.Changes.All(static c => !c.Description.Contains("nothing refers", StringComparison.Ordinal)), where);
+    }
 }

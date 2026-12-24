@@ -69,6 +69,10 @@ internal static class ModificationAnalyzer
     {
         v.WorkBudget = options.WorkBudget ?? Math.Max(MinWorkBudget, WorkPerFileByte * sig.Document.FileLength);
         using var meter = new WorkMeter(v.WorkBudget, ct);
+
+        // A check can run inside another on the same thread, so each starts with nothing filled and puts back what it found.
+        HashSet<int>? outer = t_filled;
+        t_filled = null;
         try
         {
             Compare(sig, v, warnings, options, checks, ct);
@@ -78,7 +82,7 @@ internal static class ModificationAnalyzer
         }
         finally
         {
-            t_filled = null;
+            t_filled = outer;
         }
 
         v.WorkUsed = meter.Used;
@@ -232,9 +236,15 @@ internal static class ModificationAnalyzer
             var filled = new HashSet<int>();
             try
             {
-                if (!FindHolders(prefix?.Revisions[^1] ?? signed, [.. fresh.Select(static f => f.Number)], holders, filled, (1L << 23) + fileLength, ct))
+                if (!FindHolders(prefix?.Revisions[^1] ?? signed, [.. fresh.Select(static f => f.Number)], holders, filled, out int throughReference, (1L << 23) + fileLength, ct))
                 {
                     gaveUp.Add("the documents are too large to walk");
+                }
+
+                // No program writes an object that is only a reference to one it does not write, so this is not judged.
+                if (throughReference >= 0)
+                {
+                    gaveUp.Add("the signed revision refers, through an object that is only a reference, to a number that had no content when signed and now has (object " + throughReference + ")");
                 }
             }
             catch (PdfException e) when (e is not PdfSourceChangedException)
@@ -355,7 +365,7 @@ internal static class ModificationAnalyzer
 
         for (int i = 0; i < changes.Count && emptyForms.Count > 0; i++)
         {
-            if (changes[i].Allowed && emptyForms.Contains(changes[i].ObjectNumber))
+            if (changes[i].Allowed && emptyForms.Contains(changes[i].ObjectNumber) && !IsFilled(changes[i].ObjectNumber))
             {
                 changes[i] = changes[i] with { Description = "new object: an empty form that nothing refers to" };
             }
@@ -600,10 +610,13 @@ internal static class ModificationAnalyzer
     }
 
     // Which objects of the signed document, reached from its trailer, refer to one of the wanted numbers: each with one of the
-    // numbers it refers to, and all those numbers in 'found'. False when the walk reached its bound.
+    // numbers it refers to, and all those numbers in 'found'. 'throughReference' is an object that is only a reference to a
+    // wanted number, or -1: reading stops at null there, so what refers to it cannot be told apart. False when the walk reached
+    // its bound.
     private static bool FindHolders(PdfRevision signed, HashSet<int> wanted, SortedDictionary<int, int> holders, HashSet<int> found,
-        long budget, CancellationToken ct)
+        out int throughReference, long budget, CancellationToken ct)
     {
+        throughReference = -1;
         var seen = new HashSet<int>();
         var stack = new Stack<(PdfObject Value, int Holder)>();
         foreach (string key in (ReadOnlySpan<string>)["Root", "Info", "Encrypt"])
@@ -625,25 +638,33 @@ internal static class ModificationAnalyzer
             (PdfObject value, int holder) = stack.Pop();
             switch (value)
             {
-                case PdfReference r when wanted.Contains(r.Number):
-                    found.Add(r.Number);
-                    if (holder >= 0)
+                case PdfReference r:
+                    if (wanted.Contains(r.Number))
                     {
-                        holders.TryAdd(holder, r.Number);
-                    }
-
-                    break;
-                case PdfReference r when seen.Add(r.Number):
-                    try
-                    {
-                        if (signed.GetObject(r.Number) is { } target)
+                        found.Add(r.Number);
+                        if (holder >= 0)
                         {
-                            stack.Push((target, r.Number));
+                            holders.TryAdd(holder, r.Number);
                         }
                     }
-                    catch (PdfFormatException)
+
+                    // Every object is read as written and only once, so chains of references of any length and loops end.
+                    if (seen.Add(r.Number))
                     {
-                        // What cannot be read refers to nothing.
+                        try
+                        {
+                            PdfObject target = signed.GetWritten(r.Number);
+                            if (target is PdfReference next && wanted.Contains(next.Number))
+                            {
+                                throughReference = r.Number;
+                            }
+
+                            stack.Push((target, r.Number));
+                        }
+                        catch (PdfFormatException)
+                        {
+                            // What cannot be read refers to nothing.
+                        }
                     }
 
                     break;
@@ -882,7 +903,8 @@ internal static class ModificationAnalyzer
             }
             else
             {
-                changes.Add(new PdfSignatureChange(n, PdfChangeCategory.Other, true, "new object that nothing refers to"));
+                changes.Add(new PdfSignatureChange(n, PdfChangeCategory.Other, true,
+                    IsFilled(n) ? "new object that the signed document already refers to" : "new object that nothing refers to"));
             }
         }
 
