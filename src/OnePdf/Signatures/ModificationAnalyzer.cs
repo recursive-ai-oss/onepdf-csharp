@@ -249,7 +249,9 @@ internal static class ModificationAnalyzer
 
         try
         {
-            RefuseTakenNames(new LaterContent(doc, signed, newest, revs, options, checks, ct), r, revs, changes, alsoRead, gaveUp);
+            var later = new LaterContent(doc, signed, newest, revs, options, checks, ct);
+            RefuseTakenNames(later, r, revs, changes, alsoRead, gaveUp);
+            RefuseLockedValues(ctx, later, revs, changes, gaveUp);
             AccountForAddedObjects(new AddedObjects(doc, revs, ct), r, changes, gaveUp);
         }
         catch (PdfException e) when (e is not PdfSourceChangedException)
@@ -343,6 +345,37 @@ internal static class ModificationAnalyzer
                 int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
                 Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, why);
             }
+        }
+    }
+
+    // ISO 32000-2 12.7.5.5: what a lock covers may not be given a value, also by a field or widget that is new. Without a widget,
+    // or without a name, there may be nothing on the page for the other rules to judge.
+    private static void RefuseLockedValues(Context ctx, LaterContent later, IReadOnlyList<PdfRevision> revs,
+        List<PdfSignatureChange> changes, List<string> gaveUp)
+    {
+        if (ctx.Locks.Count == 0)
+        {
+            return;
+        }
+
+        var index = new Dictionary<int, int>();
+        for (int i = 0; i < changes.Count; i++)
+        {
+            index.TryAdd(changes[i].ObjectNumber, i);
+        }
+
+        foreach ((PdfDictionary field, int number) in later.NewForLocks())
+        {
+            if (ctx.MayNotHoldValue(field))
+            {
+                int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
+                Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, "a locked field was given a value, or a signature field without a name was added");
+            }
+        }
+
+        if (later.Unfinished is { } unfinished && !gaveUp.Contains(unfinished))
+        {
+            gaveUp.Add(unfinished);
         }
     }
 
@@ -968,6 +1001,7 @@ internal static class ModificationAnalyzer
         private readonly SignatureChecks _checks;
         private int _timestampChecks;
         private int _fieldChecks;
+        private readonly Dictionary<int, bool> _newSigned = [];
         private HashSet<int>? _listedFields;
         private readonly Dictionary<int, int> _claimedSignatures = [];
         private readonly HashSet<string>[] _lockFields;
@@ -1567,11 +1601,42 @@ internal static class ModificationAnalyzer
             return matches;
         }
 
+        /// <summary>
+        /// Whether a field or widget that is new, or now holds a value it did not have, is one a lock covers. A field without a name is
+        /// covered by All and Exclude. A new signature field with a signature of its own is not.
+        /// </summary>
+        public bool MayNotHoldValue(PdfDictionary field)
+        {
+            string? name = FieldName(field);
+            if (name is null ? !_locks.Exists(static l => l.Unreadable || l.Action != PdfLockAction.Include) : !IsLocked(name))
+            {
+                return false;
+            }
+
+            if (field.Reference is not { } reference)
+            {
+                return true;
+            }
+
+            Current = reference.Number;
+            return !IsNewSignedField(field);
+        }
+
         // ISO 32000-2 12.7.5.5: a lock keeps fields from being changed. A signature field added with a signature or document
         // time-stamp of its own changes none, so All and Exclude do not cover it; a name that an Include lock lists stays covered.
         // "Of its own" means that one update wrote the signature, gave it to the field and is what the signature covers, so an
         // older signature, or a copy of one, does not count. 'field' is object Current, which the signed revision does not have.
         private bool IsNewSignedField(PdfDictionary field)
+        {
+            if (!_newSigned.TryGetValue(Current, out bool known))
+            {
+                _newSigned[Current] = known = HasSignatureOfItsOwn(field);
+            }
+
+            return known;
+        }
+
+        private bool HasSignatureOfItsOwn(PdfDictionary field)
         {
             int number = Current;
             if (_locks.Count == 0 || field.Reference?.Number != number || _signed.GetObject(number) is not null

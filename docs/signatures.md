@@ -182,7 +182,9 @@ form filling and signing, 3 also annotations. A field lock's `/P` can lower it. 
   fields below it. A change to a locked field is not allowed whatever the level. `All` and `Exclude` do not cover a new
   signature field that one update adds to the form's `/Fields` or signs there, with a signature or document time-stamp
   that matches the bytes of that update (the certificate need not be trusted). The permission level and the rules for what
-  shows on the page still apply. A `/Fields` list that cannot be read in full
+  shows on the page still apply. A field or widget that is new, has no widget or no `/T`, and
+  holds a `/V`, and a new signature field without a `/T`, are judged by the same lock: without a name, `All` and `Exclude`
+  cover it. A `/Fields` list that cannot be read in full
   (not an array, a name that is not a string, or more than 100,000 names) locks every field. So does a `/Lock` or
   FieldMDP transform that does not say what it locks (no `/Action` of the three, or a `/Lock` that is not a dictionary).
 - **What limits changes has to be readable.** A changed file is `Unknown` where a `/P` of a DocMDP or FieldMDP transform or of a

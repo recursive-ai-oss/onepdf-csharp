@@ -138,6 +138,41 @@ public partial class LaterContentTests
     public void AnyOtherNewFieldStaysLocked(string field) =>
         Assert.False(SignedPdf.VerifyOne(WithField(Locked(LockAll), field), Pki.Trusting()).IsValid);
 
+    [Theory]
+    [InlineData(LockAll, "<< /FT /Tx /T (New) /V (900) >>", true)] // no widget
+    [InlineData(LockExclude, "<< /FT /Tx /T (New) /V (900) >>", true)]
+    [InlineData(LockAll, "<< /T (New) /V (900) >>", true)]
+    [InlineData(LockAll, "<< /V (900) >>", true)]
+    [InlineData(LockAll, "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 0 0] /P 3 0 R /F 2 /V (900) >>", true)] // no /T
+    [InlineData(LockExclude, "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 0 0] /P 3 0 R /F 2 /V () >>", true)]
+    [InlineData(LockExclude, "<< /FT /Tx /T (other) /V (900) >>", false)] // excluded from the lock
+    [InlineData("<< /Action /Include /Fields [(New)] >>", "<< /FT /Tx /T (New) /V (900) >>", true)]
+    [InlineData("<< /Action /Include /Fields [(New)] >>", "<< /FT /Tx /T (Fresh) /V (900) >>", false)]
+    [InlineData(LockAll, "<< /Type /Annot /Subtype /Widget /FT /Sig /Rect [0 0 0 0] /P 3 0 R /F 2 >>", true)] // an empty one
+    [InlineData(LockExclude, "<< /Type /Annot /Subtype /Widget /FT /Sig /Rect [0 0 0 0] /P 3 0 R /F 2 >>", true)]
+    [InlineData(LockAll, "<< /Type /Annot /Subtype /Widget /FT /Sig /Rect [0 0 0 0] /P 3 0 R /F 2 /V 6 0 R >>", true)] // an older one
+    [InlineData(LockExclude, "<< /Type /Annot /Subtype /Widget /FT /Sig /Rect [0 0 0 0] /P 3 0 R /F 2 /V 6 0 R >>", true)]
+    public void ALockedFieldIsNotGivenAValueByANewOne(string parameters, string field, bool refused)
+    {
+        byte[] file = WithField(Locked(parameters), field);
+        PdfSignatureVerification v = SignedPdf.VerifyOne(file, new PdfSignatureVerifyOptions
+        {
+            TrustAnchors = Pki.Trusting().TrustAnchors,
+            AllowUncheckedVisibleContent = true,
+        });
+        Assert.True(v.IsValid != refused, Dump(v));
+
+        // A new time-stamp beside it changes nothing about this.
+        byte[] stamped = Complete(Update(Locked(parameters), (3, Page("4 0 R 9 0 R 40 0 R 42 0 R")), (5, Form("4 0 R 9 0 R 40 0 R 42 0 R")),
+            (40, SignatureWidget("Stamp", "/V 41 0 R")), (41, SignatureObject(true)), (42, field)), stamp: true);
+        PdfSignatureVerification both = SignedPdf.VerifyOne(stamped, new PdfSignatureVerifyOptions
+        {
+            TrustAnchors = Pki.Trusting().TrustAnchors,
+            AllowUncheckedVisibleContent = true,
+        });
+        Assert.True(!refused || !both.IsValid, Dump(both));
+    }
+
     [Fact]
     public void AnIncludedNameStaysLockedForANewSignature()
     {

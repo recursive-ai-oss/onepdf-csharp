@@ -19,6 +19,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - A page whose `/Type` is damaged was dropped, and a file with no other page could not be loaded. It is read as a page again.
 - Signature verification: after a lock on all fields, or all but a list, a new signature or document time-stamp no longer costs the earlier signature its valid result.
+- Signature verification: a new field that a lock covers may not hold a value, also without a widget or a name, and no signature field without a name may be added under it, whatever the options.
 
 ## [1.28.3] - 2026-12-24
 
