@@ -19,6 +19,9 @@ internal sealed class DiagnosticBag
     /// <summary>A warning about what an operation the caller asked for may cost; it is recorded in strict mode too.</summary>
     public void Advise(string message) => Record(PdfSeverity.Warning, message, -1, -1);
 
+    /// <summary>Records an error that the caller reports with an exception of its own, so strict mode does not throw here.</summary>
+    public void ErrorThrownByCaller(string message, int obj) => Record(PdfSeverity.Error, message, obj, -1);
+
     private void Add(PdfSeverity severity, string message, int obj, long offset)
     {
         if (_strict && severity >= PdfSeverity.Warning)

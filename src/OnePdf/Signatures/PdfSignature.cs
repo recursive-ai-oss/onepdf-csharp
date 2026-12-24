@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 using System.Globalization;
 
 namespace OnePdf;
@@ -8,7 +9,7 @@ namespace OnePdf;
 /// </summary>
 public sealed class PdfSignature
 {
-    private readonly Lazy<Internal.ByteRangeInfo> _range;
+    private readonly Once<Internal.ByteRangeInfo> _range;
 
     internal PdfSignature(PdfDocument document, PdfDictionary dictionary, PdfFormField? field)
     {
@@ -58,7 +59,7 @@ public sealed class PdfSignature
         }
 
         ReadReferences();
-        _range = new Lazy<Internal.ByteRangeInfo>(() => Internal.ByteRangeInfo.Analyze(this), LazyThreadSafetyMode.ExecutionAndPublication);
+        _range = new Once<Internal.ByteRangeInfo>(() => Internal.ByteRangeInfo.Analyze(this));
     }
 
     /// <summary>The document this signature was found in.</summary>

@@ -7,9 +7,19 @@ public sealed partial class PdfDocument
     /// <summary>
     /// Last-resort scan: finds every <c>n g obj</c> header and every <c>trailer</c> keyword in the file, skipping over
     /// stream bodies so that bytes inside them are not mistaken for objects. Later definitions replace earlier ones.
-    /// Nothing is reported here; callers record what they do with the result.
+    /// Only an object that a limit refuses is reported here; callers record what they do with the result.
     /// </summary>
     private ScanResult ScanFile()
+    {
+        // The first use may be inside a metered check. A refused object must not end the scan, whose result the document
+        // keeps, so it has a meter of its own; the caller is charged when it is done.
+        using var meter = new WorkMeter(long.MaxValue, CancellationToken.None);
+        ScanResult result = Scan();
+        result.Work = meter.Used;
+        return result;
+    }
+
+    private ScanResult Scan()
     {
         var result = new ScanResult();
         PdfResolver resolver = _resolvers.Length > 0 ? _resolvers[0] : new PdfResolver(this, 0);
@@ -29,7 +39,22 @@ public sealed partial class PdfDocument
                 }
 
                 result.Objects[num] = (headerStart, gen);
-                ParsedObject? p = ParseIndirectAt(headerStart, num, resolver, null);
+                ParsedObject? p;
+                try
+                {
+                    p = ParseIndirectAt(headerStart, num, resolver, null);
+                }
+                catch (PdfLimitException e) when (e.PerObject)
+                {
+                    // The file opens; asking for this object reports the limit. What was read of it is not read again for
+                    // every header that stands inside it (in comments or strings), so the scan stays linear.
+                    pos = Math.Max(e.ReadTo, pos + 3);
+
+                    // Its type stays unknown, and with it whether other objects are inside it.
+                    _diag.ErrorThrownByCaller($"The object was not read while repairing the file; if it is an object stream, its objects are missing. {e.Message}", num);
+                    continue;
+                }
+
                 if (p is null)
                 {
                     pos += 3;

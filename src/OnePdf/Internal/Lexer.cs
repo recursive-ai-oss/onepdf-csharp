@@ -470,6 +470,24 @@ internal sealed class Lexer : IDisposable
         t.Real = negative ? -v : v;
     }
 
+    /// <summary>
+    /// Most bytes, after unescaping, that the next string or name may have. A longer one throws
+    /// <see cref="PdfLimitException"/> while it is being read, before it is built.
+    /// </summary>
+    public long TextRoom { get; set; } = long.MaxValue;
+
+    /// <summary>The bytes, after unescaping, of the last string or name read.</summary>
+    public int TextLength { get; private set; }
+
+    /// <summary>The error for held objects whose strings and names are over <see cref="PdfLimits.MaxValues"/> times 32 bytes.</summary>
+    public static string TooMuchText(long bytes) =>
+        $"The text in the objects held in memory is too large: more than {bytes} bytes of strings and names (32 for each of PdfLimits.MaxValues).";
+
+    // What TextRoom is measured against, for the message.
+    public long TextBound { get; set; }
+
+    private PdfLimitException TextTooLarge() => new(TooMuchText(TextBound)) { PerObject = true };
+
     private string ReadName()
     {
         long p = Position;
@@ -499,6 +517,16 @@ internal sealed class Lexer : IDisposable
 
             if (n == tmp.Length)
             {
+                if (n > TextRoom)
+                {
+                    if (rented is not null)
+                    {
+                        ArrayPool<byte>.Shared.Return(rented);
+                    }
+
+                    throw TextTooLarge();
+                }
+
                 byte[] bigger = ArrayPool<byte>.Shared.Rent(n * 2);
                 tmp.CopyTo(bigger);
                 if (rented is not null)
@@ -515,6 +543,17 @@ internal sealed class Lexer : IDisposable
         }
 
         Position = p;
+        TextLength = n;
+        if (n > TextRoom)
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+
+            throw TextTooLarge();
+        }
+
         string? known = ascii ? CommonName(tmp[..n]) : null;
         string s = known ?? (ascii || Utf8.IsValid(tmp[..n]) ? Encoding.UTF8.GetString(tmp[..n]) : Encoding.Latin1.GetString(tmp[..n]));
         if (rented is not null)
@@ -626,7 +665,7 @@ internal sealed class Lexer : IDisposable
     private byte[] ReadLiteralString()
     {
         long p = Position;
-        var sb = new ByteBuilder();
+        var sb = new ByteBuilder(TextRoom);
         int depth = 1;
         while (true)
         {
@@ -714,13 +753,14 @@ internal sealed class Lexer : IDisposable
         }
 
         Position = p;
-        return sb.ToArray();
+        TextLength = sb.Count;
+        return sb.Count > TextRoom ? throw TextTooLarge() : sb.ToArray();
     }
 
     private byte[] ReadHexString()
     {
         long p = Position;
-        var sb = new ByteBuilder();
+        var sb = new ByteBuilder(TextRoom);
         int hi = -1;
         while (true)
         {
@@ -753,22 +793,31 @@ internal sealed class Lexer : IDisposable
         }
 
         Position = p;
-        return sb.ToArray();
+        TextLength = sb.Count;
+        return sb.Count > TextRoom ? throw TextTooLarge() : sb.ToArray();
     }
 }
 
 /// <summary>A minimal growable byte buffer.</summary>
-internal struct ByteBuilder
+internal struct ByteBuilder(long room)
 {
     private byte[]? _buf;
     private int _n;
+
+    public readonly int Count => _n;
 
     public void Add(byte b)
     {
         _buf ??= new byte[16];
         if (_n == _buf.Length)
         {
-            Array.Resize(ref _buf, checked(_n * 2));
+            // No buffer is made for more than fits: bytes past that are dropped, and the caller refuses the string.
+            if (_n > room)
+            {
+                return;
+            }
+
+            Array.Resize(ref _buf, (int)Math.Min(checked(_n * 2L), room < Array.MaxLength ? room + 1 : Array.MaxLength));
         }
 
         _buf[_n++] = b;

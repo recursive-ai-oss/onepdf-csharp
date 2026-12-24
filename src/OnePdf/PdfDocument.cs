@@ -18,7 +18,7 @@ public sealed partial class PdfDocument : IDisposable
     private readonly IPdfSource _source;
     private readonly DiagnosticBag _diag;
     private readonly PdfOpenOptions _options;
-    private Lazy<int> _pageCount;
+    private Once<int> _pageCount;
     private int _disposed;
 
     private PdfDocument(IPdfSource source, PdfOpenOptions options, bool emptyTemplate = false)
@@ -28,8 +28,13 @@ public sealed partial class PdfDocument : IDisposable
         Limits = options.Limits;
         _diag = new DiagnosticBag(options.Strict);
         Cache = new ObjectCache(Math.Max(0, options.ObjectCacheBytes));
-        _scan = new Lazy<ScanResult>(ScanFile, LazyThreadSafetyMode.ExecutionAndPublication);
-        _pageCount = new Lazy<int>(CountPagesLean, LazyThreadSafetyMode.ExecutionAndPublication);
+        if (Limits.MaxValues < long.MaxValue)
+        {
+            Values = new ValueLedger(Limits.MaxValues, Cache, _diag);
+        }
+
+        _scan = new Once<ScanResult>(ScanFile);
+        _pageCount = new Once<int>(CountPagesLean);
         if (emptyTemplate)
         {
             InitializeEmptyTemplate();
@@ -45,6 +50,8 @@ public sealed partial class PdfDocument : IDisposable
             _nextObjectNumber = Math.Max(1, ObjectCount); // object 0 is the free-list head, never an object
         }
     }
+
+    internal ValueLedger? Values { get; }
 
     /// <summary>The bounds in force for this document.</summary>
     public PdfLimits Limits { get; }

@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 namespace OnePdf;
 
 /// <summary>An entry of the document outline (bookmarks, ISO 32000-2 12.3.3).</summary>
@@ -5,18 +6,17 @@ public sealed class PdfOutlineItem
 {
     private readonly PdfDocument _doc;
     private readonly List<PdfOutlineItem> _children;
-    private Lazy<PdfDestination?> _destination = null!;
-    private Lazy<PdfAction?> _action = null!;
+    private Once<PdfDestination?> _destination = null!;
+    private Once<PdfAction?> _action = null!;
 
     internal PdfOutlineItem(PdfDocument doc, PdfDictionary dictionary, List<PdfOutlineItem> children)
     {
         _doc = doc;
         Dictionary = dictionary;
         _children = children;
-        _action = new Lazy<PdfAction?>(() => dictionary.GetDictionary("A") is { } a ? new PdfAction(doc, a) : null, LazyThreadSafetyMode.ExecutionAndPublication);
-        _destination = new Lazy<PdfDestination?>(
-            () => dictionary.ContainsKey("Dest") ? doc.ResolveDestination(dictionary.Get("Dest"), 0) : Action?.Destination,
-            LazyThreadSafetyMode.ExecutionAndPublication);
+        _action = new Once<PdfAction?>(() => dictionary.GetDictionary("A") is { } a ? new PdfAction(doc, a) : null);
+        _destination = new Once<PdfDestination?>(
+            () => dictionary.ContainsKey("Dest") ? doc.ResolveDestination(dictionary.Get("Dest"), 0) : Action?.Destination);
     }
 
     /// <summary>The outline item dictionary.</summary>
@@ -59,7 +59,7 @@ public sealed partial class PdfDocument
     /// </summary>
     public IReadOnlyList<PdfOutlineItem> Outline => OutlineLazy().Value;
 
-    private Lazy<IReadOnlyList<PdfOutlineItem>>? _outline;
+    private Once<IReadOnlyList<PdfOutlineItem>>? _outline;
 
     private List<PdfOutlineItem> LoadOutline()
     {

@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 using System.Linq;
 namespace OnePdf;
 
@@ -309,7 +310,7 @@ public sealed partial class PdfDocument
     /// <summary>The interactive form, or null when the catalog has no <c>/AcroForm</c>.</summary>
     public PdfAcroForm? Form => FormLazy().Value;
 
-    private Lazy<PdfAcroForm?>? _form;
+    private Once<PdfAcroForm?>? _form;
 
     private PdfAcroForm? LoadForm()
     {

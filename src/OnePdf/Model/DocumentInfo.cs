@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 using System.Linq;
 using System.Xml;
 using System.Xml.Linq;
@@ -252,7 +253,7 @@ public sealed partial class PdfDocument
     /// <summary>The document information dictionary; never null (an empty one when the file has none).</summary>
     public DocumentInfo Info => InfoLazy().Value;
 
-    private Lazy<DocumentInfo>? _info;
+    private Once<DocumentInfo>? _info;
 
     /// <summary>
     /// The catalog's XMP metadata, or null when there is none, when it is larger than <see cref="PdfLimits.MaxMetadataBytes"/>
@@ -260,7 +261,7 @@ public sealed partial class PdfDocument
     /// </summary>
     public XmpMetadata? Xmp => XmpLazy().Value;
 
-    private Lazy<XmpMetadata?>? _xmp;
+    private Once<XmpMetadata?>? _xmp;
 
     private XmpMetadata? LoadXmp()
     {

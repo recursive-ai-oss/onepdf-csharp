@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Security
 
+- Two new limits bound the memory that reading takes. `PdfLimits.MaxValuesPerObject` (default 1,048,576) limits the array elements and dictionary entries in one object, and `PdfLimits.MaxValues` (default 4,194,304) limits those of all objects held in memory at the same time, together with the bytes of their strings and names (32 per value, 128 MiB). Past a limit, `PdfLimitException` names it. Both can be raised. A very large document that is held in memory as a whole can reach the second limit, for example when it is edited and saved, when its structure tree is read or in a PDF/UA check; raise `PdfLimits.MaxValues` for that.
 - Signature verification: a change to a field below a read-only field or a push button is judged as a change to a read-only field or a push button.
 - Signature verification: an update that adds a form field under the full name of an existing field is not allowed.
 - Signature verification: an entry of the form's field list is named from the top as well as through its `/Parent`, and the value that a widget without a name holds of its own under a field may not be given, changed or removed.

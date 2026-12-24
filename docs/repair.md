@@ -135,6 +135,8 @@ One pass over the file, byte by byte, no whole-file buffer:
 |---|---|
 | `MaxObjects` | declared subsection and `/Index` counts before reading entries; headers during the rebuild scan; page-tree nodes |
 | `MaxNestingDepth` | on entering each array or dictionary level (explicit stack, no recursion) |
+| `MaxValuesPerObject` | as each array element or dictionary entry of an object is read |
+| `MaxValues` | after each object is read, over the objects still held in memory, with the bytes of their strings and names at 32 per value |
 | `MaxDecodedStreamBytes`, `MaxExpansionRatio` | by the filters while they run; raw stored size before reading it |
 | `MaxRecursionDepth` | reference-to-reference chains |
 | `MaxFilterChainLength` (default 32) | the length of a `/Filter` array, once, before any stage runs; a longer chain makes the stream unreadable (`PdfLimitException`). Real files use one to three filters; the longest array in the committed files has 2 and in about 13,700 local sample files 6 |

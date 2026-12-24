@@ -29,7 +29,23 @@ internal sealed class WorkMeter : IDisposable
 
     public long Used { get; private set; }
 
-    public bool Exhausted => Used > _budget;
+    public bool Exhausted => Used > _budget || Refusal is not null;
+
+    /// <summary>Why the work stopped on an object over a limit; null when none was met.</summary>
+    public string? Refusal { get; private set; }
+
+    /// <summary>
+    /// Ends the metered work, if there is any, because it needs an object that a limit refuses. It could not come to a result
+    /// without it, and going on would read one such object after another.
+    /// </summary>
+    public static void Refuse(string why)
+    {
+        if (_current is { } meter && meter._budget != long.MaxValue)
+        {
+            meter.Refusal = why;
+            throw new WorkBudgetException();
+        }
+    }
 
     /// <summary>What the meter in force on this thread has counted, or 0 without one.</summary>
     public static long UsedSoFar => _current?.Used ?? 0;

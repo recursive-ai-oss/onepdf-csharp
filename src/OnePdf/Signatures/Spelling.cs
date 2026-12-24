@@ -134,7 +134,7 @@ internal static class Spelling
     {
         using var source = new MemorySource(token);
         using var lexer = new Lexer(source, 0);
-        return new ObjectParser(lexer, null!, PdfLimits.Default, null, -1, null, 0).ReadObject(out _);
+        return new ObjectParser(lexer, null!, PdfLimits.Unrestricted, null, -1, null, 0).ReadObject(out _);
     }
 
     private static string NameOf(ReadOnlyMemory<byte> key) => Parse(key) is PdfName name ? name.Value : string.Empty;

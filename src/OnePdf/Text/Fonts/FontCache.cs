@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 using System.Collections.Concurrent;
 
 namespace OnePdf.PdfFonts;
@@ -11,8 +12,8 @@ internal sealed class FontCache
     private const int MaxDirect = 4096;
 
     private readonly PdfDocument _document;
-    private readonly ConcurrentDictionary<int, Lazy<PdfFont>> _byObject = new();
-    private readonly ConcurrentDictionary<PdfDictionary, Lazy<PdfFont>> _direct = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<int, Once<PdfFont>> _byObject = new();
+    private readonly ConcurrentDictionary<PdfDictionary, Once<PdfFont>> _direct = new(ReferenceEqualityComparer.Instance);
 
     public FontCache(PdfDocument document) => _document = document;
 
@@ -22,7 +23,7 @@ internal sealed class FontCache
         int number = dictionary.Reference?.Number ?? -1;
         if (number >= 0)
         {
-            return _byObject.GetOrAdd(number, _ => new Lazy<PdfFont>(() => Create(dictionary, provider, number), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+            return _byObject.GetOrAdd(number, _ => new Once<PdfFont>(() => Create(dictionary, provider, number))).Value;
         }
 
         if (_direct.Count >= MaxDirect)
@@ -30,7 +31,7 @@ internal sealed class FontCache
             return Create(dictionary, provider, -1);
         }
 
-        return _direct.GetOrAdd(dictionary, d => new Lazy<PdfFont>(() => Create(d, provider, -1), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+        return _direct.GetOrAdd(dictionary, d => new Once<PdfFont>(() => Create(d, provider, -1))).Value;
     }
 
     /// <summary>Drops the font built for a dictionary, after the dictionary's entries changed.</summary>
