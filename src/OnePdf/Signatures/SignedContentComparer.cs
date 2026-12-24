@@ -227,6 +227,8 @@ internal sealed class SignedContentComparer
                     break;
                 case "DSS":
                     break;
+                case "Version" when ModificationAnalyzer.KeepsOrRaisesVersion(_doc.Version, _signed, x, _current, y):
+                    break;
                 case "Extensions" when ModificationAnalyzer.OnlyAddsExtensions(_signed, x, _current, y):
                     break;
                 case "Metadata":

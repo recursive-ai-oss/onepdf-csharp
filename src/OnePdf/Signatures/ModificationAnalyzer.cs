@@ -1057,6 +1057,12 @@ internal static partial class ModificationAnalyzer
 
         public Verdict Classify(int n, PdfObject before, PdfObject after)
         {
+            if (_signed.Catalog?.GetRaw("Version") is PdfReference version && version.Number == n
+                && KeepsOrRaisesVersion(_doc.Version, _signed, before, _newest, after))
+            {
+                return new Verdict(PdfChangeCategory.Other, true, "PDF version added or raised");
+            }
+
             PdfDictionary? b = Dict(before);
             PdfDictionary? a = Dict(after);
             if (b is null || a is null)
@@ -1173,6 +1179,14 @@ internal static partial class ModificationAnalyzer
                 {
                     case "DSS":
                         why.Add("validation data");
+                        break;
+                    case "Version" when KeepsOrRaisesVersion(_doc.Version, _signed, b.GetRaw(k), _newest, a.GetRaw(k)):
+                        why.Add("PDF version added or raised");
+                        if (Severity(PdfChangeCategory.Other) > Severity(cat))
+                        {
+                            cat = PdfChangeCategory.Other;
+                        }
+
                         break;
                     case "Extensions" when OnlyAddsExtensions(_signed, b.GetRaw(k), _newest, a.GetRaw(k)):
                         why.Add("developer extensions added");

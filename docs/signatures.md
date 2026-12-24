@@ -174,6 +174,8 @@ form filling and signing, 3 also annotations. A field lock's `/P` can lower it. 
 - **At every level:** `/DSS` validation data and document time-stamps that show nothing, in any order and number; the document information dictionary; a catalog
   `/Metadata` entry that names a new stream. A rewritten metadata stream that was signed is **not allowed**, although some tools rewrite
   it on every save.
+  Also the catalog's `/Version`, added or raised to a version from 1.0 to 1.7 or 2.0, never below the one the header or the signed
+  catalog gave, and never removed (ISO 32000-2 7.7.2).
   Also the catalog's `/Extensions`: it may be added, and may gain developer entries, such as the `/ESIC` that ETSI EN 319 142-1 5.6
   asks for (ISO 32000-2 7.12). A new entry is a dictionary, or an array of dictionaries, holding nothing but `Type`, `BaseVersion`,
   `ExtensionLevel`, `URL` and `ExtensionRevision`. Entries that were there when signed stay as they were.
