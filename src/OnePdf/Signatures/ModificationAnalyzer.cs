@@ -34,7 +34,7 @@ namespace OnePdf.Internal;
 /// document resolve to, and whatever either refuses is refused. When any part of this cannot be completed, the result is
 /// "not allowed" and says so.</para>
 /// </summary>
-internal static class ModificationAnalyzer
+internal static partial class ModificationAnalyzer
 {
     private const int MaxChangedObjects = 1 << 20;
     private const int MaxCompareNodes = 1 << 18;
@@ -1175,6 +1175,12 @@ internal static class ModificationAnalyzer
             _locks = locks;
         }
 
+        // The object that held the signed catalog's /Extensions, unless it is also something else.
+        private bool IsSignedExtensions(int n, PdfDictionary signed) =>
+            _signed.Catalog?.GetRaw("Extensions") is PdfReference r && r.Number == n
+            && (signed.GetRaw("Type") is null || signed.GetName("Type") == "Extensions")
+            && !Array.Exists(["FT", "Subtype", "Rect", "Parent", "Kids", "Fields", "Pages", "Contents", "Resources"], signed.ContainsKey);
+
         public Verdict Deleted(int n, PdfObject before)
         {
             PdfDictionary? d = Dict(before);
@@ -1208,6 +1214,11 @@ internal static class ModificationAnalyzer
             if (n == InfoNumber())
             {
                 return new Verdict(PdfChangeCategory.Other, true, "document information changed");
+            }
+
+            if (IsSignedExtensions(n, b) && OnlyAddsExtensions(_signed, b, _newest, a))
+            {
+                return new Verdict(PdfChangeCategory.Other, true, "developer extensions added");
             }
 
             List<string> keys = DiffKeys(b, a);
@@ -1304,6 +1315,14 @@ internal static class ModificationAnalyzer
                 {
                     case "DSS":
                         why.Add("validation data");
+                        break;
+                    case "Extensions" when OnlyAddsExtensions(_signed, b.GetRaw(k), _newest, a.GetRaw(k)):
+                        why.Add("developer extensions added");
+                        if (Severity(PdfChangeCategory.Other) > Severity(cat))
+                        {
+                            cat = PdfChangeCategory.Other;
+                        }
+
                         break;
                     case "Metadata":
                         why.Add("metadata");
@@ -1672,7 +1691,9 @@ internal static class ModificationAnalyzer
             return new Verdict(category, allowed, description);
         }
 
-        // True when every revision after the signed one that touched the current object is a document time-stamp's update.
+        // True when a document time-stamp's update after the signed revision changed the current object, and no other update did.
+        // An update that only brings validation data may rewrite the catalog, and with it a form dictionary written directly in it:
+        // ISO 32000-2 Table 257 counts neither that data nor the time-stamp as a change, in any order.
         public bool IsTimestampUpdate()
         {
             bool touched = false;
@@ -1683,14 +1704,43 @@ internal static class ModificationAnalyzer
                     continue;
                 }
 
-                touched = true;
-                if (!IsTimestampRevision(k))
+                if (IsTimestampRevision(k))
+                {
+                    touched = true;
+                }
+                else if (!LeftAsItWas(k))
                 {
                     return false;
                 }
             }
 
             return touched;
+        }
+
+        // Whether revision k wrote the current object with what it held before; in the catalog, apart from the entries that are
+        // judged by themselves, whoever writes them.
+        private bool LeftAsItWas(int k)
+        {
+            try
+            {
+                PdfObject? before = _revs[k - 1].GetObject(Current);
+                PdfObject? after = _revs[k].GetObject(Current);
+                if (before is null || after is null)
+                {
+                    return false;
+                }
+
+                if (Current != CatalogNumber() || before is not PdfDictionary a || after is not PdfDictionary b)
+                {
+                    return DeepEqual(before, after);
+                }
+
+                return DiffKeys(a, b).TrueForAll(static key => key is "DSS" or "Metadata" or "Extensions" or "Version");
+            }
+            catch (PdfFormatException)
+            {
+                return false;
+            }
         }
 
         private bool IsTimestampRevision(int k)

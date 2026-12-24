@@ -314,8 +314,8 @@ internal sealed class AddedObjects
         {
             Kind.Info => o is PdfDictionary info && All(info, static v => v is PdfString or PdfName or PdfInteger or PdfReal or PdfBoolean),
             Kind.Metadata => o is PdfStream m && NameOf(m.Dictionary, "Type") == "Metadata" && NameOf(m.Dictionary, "Subtype") == "XML",
-            Kind.Extensions => o is PdfDictionary e && All(e, v => v is PdfDictionary one && IsExtension(one)),
-            Kind.Extension => o is PdfDictionary x && IsExtension(x),
+            Kind.Extensions => o is PdfDictionary e && All(e, v => v is PdfArray or PdfName || (v is PdfDictionary one && IsExtension(one))),
+            Kind.Extension => o is PdfArray || (o is PdfDictionary x && IsExtension(x)),
             Kind.Dss or Kind.Vri or Kind.VriEntry => o is PdfDictionary,
             Kind.StreamArray => o is PdfArray a && AllStreams(a),
             Kind.Stream => o is PdfStream,
@@ -454,6 +454,9 @@ internal sealed class AddedObjects
         {
             case Kind.Extensions when d is not null:
                 Values(d, Kind.Extension);
+                break;
+            case Kind.Extension when o is PdfArray:
+                Each(o, Kind.Extension);
                 break;
             case Kind.Dss when d is not null:
                 Follow(d, "Certs", Kind.StreamArray);

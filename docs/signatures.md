@@ -171,9 +171,12 @@ field holds it and its digest and signature match the bytes it covers.
 The level is the `/P` of the DocMDP transform of the certifying signature (`/Perms /DocMDP` in the signed revision): 1 no changes, 2
 form filling and signing, 3 also annotations. A field lock's `/P` can lower it. With no certification the level is taken as 2.
 
-- **At every level:** `/DSS` validation data; document time-stamps that show nothing; the document information dictionary; a catalog
+- **At every level:** `/DSS` validation data and document time-stamps that show nothing, in any order and number; the document information dictionary; a catalog
   `/Metadata` entry that names a new stream. A rewritten metadata stream that was signed is **not allowed**, although some tools rewrite
   it on every save.
+  Also the catalog's `/Extensions`: it may be added, and may gain developer entries, such as the `/ESIC` that ETSI EN 319 142-1 5.6
+  asks for (ISO 32000-2 7.12). A new entry is a dictionary, or an array of dictionaries, holding nothing but `Type`, `BaseVersion`,
+  `ExtensionLevel`, `URL` and `ExtensionRevision`. Entries that were there when signed stay as they were.
 - **Level 2:** also filling in empty text and list fields, adding further signatures, and adding form fields that show nothing.
 - **Level 3:** also adding annotations that show nothing, removing ones that showed nothing, and changing an annotation's `/M`, `/NM`
   or `/CreationDate`. Any other added or changed annotation couldn't be checked.

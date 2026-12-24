@@ -32,6 +32,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Signature verification: developer extensions (`/Extensions`, such as `/ESIC`) declared after signing no longer make a signature not valid.
+- Signature verification: a certification that allows no changes stays valid when validation data is added besides a document time-stamp, also where the form is written inside the catalog.
 - A page whose `/Type` is damaged was dropped, and a file with no other page could not be loaded. It is read as a page again.
 - Signature verification: after a lock on all fields, or all but a list, a new signature or document time-stamp no longer costs the earlier signature its valid result.
 - Signature verification: a new field that a lock covers may not hold a value, also without a widget or a name, and no field without a name may be added under it, whatever the options.

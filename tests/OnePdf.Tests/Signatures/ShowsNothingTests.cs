@@ -112,7 +112,7 @@ public class ShowsNothingTests
     }
 
     [Theory]
-    [InlineData("extensions", "/Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 8 >> >>")]
+    [InlineData("extensions", "/Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 8 /AA << >> >> >>")]
     [InlineData("perms", "/Perms << /DocMDP 6 0 R /UR3 6 0 R >>")]
     [InlineData("oc", "/OCProperties << /OCGs [] /D << >> >>")]
     [InlineData("viewer", "/ViewerPreferences << /HideToolbar true >>")]
