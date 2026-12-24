@@ -97,7 +97,8 @@ public sealed partial class PdfDocument
 
     /// <summary>
     /// The newest view, not newer than <paramref name="view"/>, that holds the same object under this number as
-    /// <paramref name="view"/> does: no update between them wrote the number, or the object stream that holds it.
+    /// <paramref name="view"/> does: no update between them wrote the number, or the object stream that holds it. It is
+    /// <paramref name="view"/> itself when what is read also depends on other objects, which an update can change alone.
     /// </summary>
     internal int SameObjectView(int view, int number)
     {
@@ -107,12 +108,70 @@ public sealed partial class PdfDocument
         }
 
         int written = WrittenBy(view, number, out XrefEntry entry);
-        if (written >= 0 && entry.Type == 2 && WrittenBy(view, (int)Math.Min(entry.A, int.MaxValue), out _) is >= 0 and var holder)
+        if (written >= 0 && entry.Type == 2)
         {
-            written = Math.Min(written, holder);
+            int stream = (int)Math.Min(entry.A, int.MaxValue);
+            if (WrittenBy(view, stream, out XrefEntry holder) is >= 0 and var holderWritten)
+            {
+                written = Math.Min(written, holderWritten);
+                if (holder.Type == 1 && !ReadsTheSameInLaterViews(ResolveObject(stream, written)))
+                {
+                    return view;
+                }
+            }
         }
 
-        return written < 0 ? view : written;
+        return written >= 0 && ReadsTheSameInLaterViews(ResolveObject(number, written)) ? written : view;
+    }
+
+    // The entries of a stream dictionary that say what the stream, or the objects stored in it, contain
+    // (ISO 32000-2 7.3.8.2 Table 5 and 7.5.7 Table 16).
+    private static readonly string[] StreamReadingKeys =
+        ["Type", "Length", "Filter", "DecodeParms", "F", "FFilter", "FDecodeParms", "N", "First", "Extends"];
+
+    // False for an object that is itself a reference, which is followed in the view it was loaded in, and for a stream
+    // whose reading entries hold one, directly or inside: both can differ between views although neither was rewritten.
+    private static bool ReadsTheSameInLaterViews(PdfObject loaded)
+    {
+        if (loaded is not PdfStream stream)
+        {
+            return loaded is not PdfReference;
+        }
+
+        var pending = new Stack<PdfObject>();
+        foreach (string key in StreamReadingKeys)
+        {
+            if (stream.Dictionary.GetRaw(key) is { } value)
+            {
+                pending.Push(value);
+            }
+        }
+
+        while (pending.TryPop(out PdfObject? value))
+        {
+            WorkMeter.Charge(1);
+            switch (value)
+            {
+                case PdfReference:
+                    return false;
+                case PdfArray array:
+                    for (int i = 0; i < array.Count; i++)
+                    {
+                        pending.Push(array.GetRaw(i));
+                    }
+
+                    break;
+                case PdfDictionary dictionary:
+                    foreach (string key in dictionary.Keys)
+                    {
+                        pending.Push(dictionary.GetRaw(key)!);
+                    }
+
+                    break;
+            }
+        }
+
+        return true;
     }
 
     private int WrittenBy(int view, int number, out XrefEntry entry)
