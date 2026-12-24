@@ -171,7 +171,7 @@ field holds it and its digest and signature match the bytes it covers.
 The level is the `/P` of the DocMDP transform of the certifying signature (`/Perms /DocMDP` in the signed revision): 1 no changes, 2
 form filling and signing, 3 also annotations. A field lock's `/P` can lower it. With no certification the level is taken as 2.
 
-- **At every level:** `/DSS` validation data; document time-stamps that show nothing; the document information dictionary; a catalog
+- **At every level:** `/DSS` validation data and document time-stamps that show nothing, in any order and number; the document information dictionary; a catalog
   `/Metadata` entry that names a new stream. A rewritten metadata stream that was signed is **not allowed**, although some tools rewrite
   it on every save.
   Also the catalog's `/Extensions`: it may be added, and may gain developer entries, such as the `/ESIC` that ETSI EN 319 142-1 5.6

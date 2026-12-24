@@ -1549,7 +1549,9 @@ internal static partial class ModificationAnalyzer
             return new Verdict(category, allowed, description);
         }
 
-        // True when every revision after the signed one that touched the current object is a document time-stamp's update.
+        // True when a document time-stamp's update after the signed revision changed the current object, and no other update did.
+        // An update that only brings validation data may rewrite the catalog, and with it a form dictionary written directly in it:
+        // ISO 32000-2 Table 257 counts neither that data nor the time-stamp as a change, in any order.
         public bool IsTimestampUpdate()
         {
             bool touched = false;
@@ -1560,14 +1562,43 @@ internal static partial class ModificationAnalyzer
                     continue;
                 }
 
-                touched = true;
-                if (!IsTimestampRevision(k))
+                if (IsTimestampRevision(k))
+                {
+                    touched = true;
+                }
+                else if (!LeftAsItWas(k))
                 {
                     return false;
                 }
             }
 
             return touched;
+        }
+
+        // Whether revision k wrote the current object with what it held before; in the catalog, apart from the entries that are
+        // judged by themselves, whoever writes them.
+        private bool LeftAsItWas(int k)
+        {
+            try
+            {
+                PdfObject? before = _revs[k - 1].GetObject(Current);
+                PdfObject? after = _revs[k].GetObject(Current);
+                if (before is null || after is null)
+                {
+                    return false;
+                }
+
+                if (Current != CatalogNumber() || before is not PdfDictionary a || after is not PdfDictionary b)
+                {
+                    return DeepEqual(before, after);
+                }
+
+                return DiffKeys(a, b).TrueForAll(static key => key is "DSS" or "Metadata" or "Extensions" or "Version");
+            }
+            catch (PdfFormatException)
+            {
+                return false;
+            }
         }
 
         private bool IsTimestampRevision(int k)
