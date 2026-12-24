@@ -479,9 +479,9 @@ internal sealed class Lexer : IDisposable
     /// <summary>The bytes, after unescaping, of the last string or name read.</summary>
     public int TextLength { get; private set; }
 
-    /// <summary>The error for held objects whose strings and names are over <see cref="PdfLimits.MaxValues"/> times 64 bytes.</summary>
+    /// <summary>The error for held objects whose strings and names are over <see cref="PdfLimits.MaxValues"/> times 32 bytes.</summary>
     public static string TooMuchText(long bytes) =>
-        $"The text in the objects held in memory is too large: more than {bytes} bytes of strings and names (64 for each of PdfLimits.MaxValues).";
+        $"The text in the objects held in memory is too large: more than {bytes} bytes of strings and names (32 for each of PdfLimits.MaxValues).";
 
     // What TextRoom is measured against, for the message.
     public long TextBound { get; set; }

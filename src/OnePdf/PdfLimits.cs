@@ -51,8 +51,8 @@ public sealed record PdfLimits
     /// <summary>
     /// Most values in one parsed object: every array element and every dictionary entry counts as one, nested ones
     /// included. An object with more is not read: asking for it, or for anything that needs it, throws
-    /// <see cref="PdfLimitException"/>, and an error diagnostic names the object. A value takes far more memory than the
-    /// few bytes it can be stored in, so <see cref="MaxDecodedStreamBytes"/> alone does not bound it. Default 2^20.
+    /// <see cref="PdfLimitException"/> with a message that names this setting, and an error diagnostic names the object.
+    /// Default 1,048,576 (2^20). Raise it, or use <see cref="Unrestricted"/>, to read larger objects.
     /// </summary>
     public int MaxValuesPerObject { get; init; } = 1 << 20;
 
@@ -62,11 +62,12 @@ public sealed record PdfLimits
     /// does. Objects that were read and have been let go do not count, so reading a large document from end to end does
     /// not add up. To see what is still held, a full garbage collection is run when the values read since the last one
     /// could pass the limit, and before the limit is reported the object cache is emptied. The object that does not fit
-    /// throws <see cref="PdfLimitException"/>. After a collection the next one waits for another quarter of the limit to be
+    /// throws <see cref="PdfLimitException"/> with a message that names this setting. After a collection the next one waits for another quarter of the limit to be
     /// read, so what is held can pass the limit by about that much before it is noticed. The bytes of the strings and
-    /// names those objects hold, keys included and counted after unescaping, are bounded in the same way, at 64 bytes for
-    /// each value of this limit (256 MiB by default); one object whose text is over that is not read to its end.
-    /// The count is kept per open document. Default 2^22.
+    /// names those objects hold, keys included and counted after unescaping, are bounded in the same way, at 32 bytes for
+    /// each value of this limit (128 MiB by default); one object whose text is over that is not read to its end.
+    /// The count is kept per open document. Default 4,194,304 (2^22). Raise it, or use <see cref="Unrestricted"/>, to
+    /// hold more.
     /// </summary>
     public long MaxValues { get; init; } = 1L << 22;
 

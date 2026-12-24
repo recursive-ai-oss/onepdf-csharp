@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Security
 
-- The number of values one object may hold, and a document may hold in memory at the same time, is limited, so a small file can't use a large amount of memory when it is read. Callers can change both limits (`PdfLimits.MaxValuesPerObject`, `PdfLimits.MaxValues`).
+- Two new limits bound the memory that reading takes. `PdfLimits.MaxValuesPerObject` (default 1,048,576) limits the array elements and dictionary entries in one object, and `PdfLimits.MaxValues` (default 4,194,304) limits those of all objects held in memory at the same time, together with the bytes of their strings and names (32 per value, 128 MiB). Past a limit, `PdfLimitException` names it. Both can be raised.
 
 ### Changed
 

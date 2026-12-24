@@ -168,7 +168,7 @@ public class ValueLimitTests
     public void TheBytesOfStringsAndNamesHeldAtTheSameTimeAreBoundedToo(string before, string after)
     {
         byte[] file = Packed(20, _ => before + new string('a', 30_000) + after, "");
-        using PdfDocument doc = PdfDocument.Open(file, Limited(held: 2000)); // 128,000 bytes
+        using PdfDocument doc = PdfDocument.Open(file, Limited(held: 2000)); // 64,000 bytes
         var held = new List<PdfObject>();
         Over(
             () =>
@@ -199,7 +199,7 @@ public class ValueLimitTests
         using PdfDocument doc = PdfDocument.Open(file, Limited(held: 2000));
         long start = GC.GetAllocatedBytesForCurrentThread();
         PdfLimitException e = Assert.Throws<PdfLimitException>(() => doc.GetObject(10));
-        Assert.Contains("too large: more than 128000 bytes", e.Message, StringComparison.Ordinal);
+        Assert.Contains("too large: more than 64000 bytes", e.Message, StringComparison.Ordinal);
         Assert.Contains("PdfLimits.MaxValues", e.Message, StringComparison.Ordinal);
         Assert.Equal(10, e.ObjectNumber);
 

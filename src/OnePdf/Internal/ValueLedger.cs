@@ -16,7 +16,7 @@ namespace OnePdf.Internal;
 /// </remarks>
 internal sealed class ValueLedger(long maximum, Action dropCached, DiagnosticBag diagnostics)
 {
-    private const int TextBytesPerValue = 64;
+    private const int TextBytesPerValue = 32;
 
     /// <summary>The bytes of strings and names that <paramref name="values"/> allow.</summary>
     public static long TextBytesFor(long values) => values > long.MaxValue / TextBytesPerValue ? long.MaxValue : values * TextBytesPerValue;
