@@ -21,7 +21,19 @@ internal sealed class ValueLedger(long maximum, Action dropCached, DiagnosticBag
     /// <summary>The bytes of strings and names that <paramref name="values"/> allow.</summary>
     public static long TextBytesFor(long values) => values > long.MaxValue / TextBytesPerValue ? long.MaxValue : values * TextBytesPerValue;
 
-    private readonly List<(GCHandle Object, int Values, long TextBytes)> _tracked = [];
+    // Its own finalizable object, so that a dropped document does not keep its cache alive until a finalizer has run.
+    private sealed class Handles : List<(GCHandle Object, int Values, long TextBytes)>
+    {
+        ~Handles()
+        {
+            foreach ((GCHandle handle, _, _) in this)
+            {
+                handle.Free();
+            }
+        }
+    }
+
+    private readonly Handles _tracked = [];
     private readonly object _gate = new();
     private long _total;
     private readonly long limit = maximum;
@@ -29,14 +41,6 @@ internal sealed class ValueLedger(long maximum, Action dropCached, DiagnosticBag
     private long _text;
     private readonly long _textLimit = TextBytesFor(maximum);
     private long _textCheckAbove = TextBytesFor(maximum);
-
-    ~ValueLedger()
-    {
-        foreach ((GCHandle handle, _, _) in _tracked)
-        {
-            handle.Free();
-        }
-    }
 
     /// <summary>Full collections run so far.</summary>
     public int Collections { get; private set; }
