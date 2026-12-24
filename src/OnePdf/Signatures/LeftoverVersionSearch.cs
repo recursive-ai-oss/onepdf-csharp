@@ -387,7 +387,7 @@ internal sealed class LeftoverVersionSearch : IDisposable
         var parser = new ObjectParser(lexer, _doc.RootResolver, _doc.Limits, null, -1, null, 0);
         PdfObject? value = parser.ReadObject(out _);
         end = (int)lexer.Position;
-        Charge(end - at);
+        Charge(lexer.Reached - at);
         return value as PdfDictionary;
     }
 
@@ -609,7 +609,7 @@ internal sealed class LeftoverVersionSearch : IDisposable
         using var lexer = new Lexer(_source, at);
         var parser = new ObjectParser(lexer, _doc.RootResolver, _doc.Limits, null, -1, null, 0);
         PdfObject? value = parser.ReadObject(out _);
-        Charge(lexer.Position - at);
+        Charge(lexer.Reached - at);
         if (value is not null)
         {
             int p = SkipTrivia((int)lexer.Position);

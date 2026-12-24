@@ -63,7 +63,25 @@ internal sealed class Lexer : IDisposable
         Position = position;
     }
 
-    public long Position { get; set; }
+    private long _position;
+    private long _furthest; // the largest position left behind by a jump back
+
+    public long Position
+    {
+        get => _position;
+        set
+        {
+            if (value < _position && _position > _furthest)
+            {
+                _furthest = _position;
+            }
+
+            _position = value;
+        }
+    }
+
+    /// <summary>How far this reader has been: looking ahead and going back is work all the same, and is charged.</summary>
+    public long Reached => Math.Max(_furthest, _position);
 
     /// <summary>A second reader of the same data, with a window of its own.</summary>
     public Lexer Another(int window) => new(_source, 0, window);

@@ -14,8 +14,6 @@ internal sealed class RepairCheck
     // Kinds that are accepted all the same. This is the one place that lists them.
     private const RepairKinds Tolerated = RepairKinds.None;
 
-    private const int MaxFieldDepth = 32;
-
     // The entries a judgement about a field reads; what they hold in objects of their own is relied on with the field.
     private static readonly string[] JudgedEntries = ["T", "V", "RV", "I", "Ff", "FT", "Kids", "Parent", "AP", "DA", "MaxLen", "Opt", "Q"];
 
@@ -294,8 +292,12 @@ internal sealed class RepairCheck
             }
         }
 
+        // Every dictionary above a node is a node itself, so each is looked at once, however deep the hierarchy is.
         var below = new Stack<PdfDictionary>();
-        var chain = new List<PdfDictionary>(MaxFieldDepth + 1);
+        var changedFrom = new Dictionary<object, bool>(); // whether it, or anything above it, changed
+        var reliedFrom = new HashSet<object>(); // relied on together with everything above it
+        var path = new List<PdfDictionary>();
+        var onPath = new Dictionary<object, int>();
         foreach (PdfDictionary node in nodes)
         {
             _ct.ThrowIfCancellationRequested();
@@ -304,22 +306,53 @@ internal sealed class RepairCheck
                 continue;
             }
 
-            chain.Clear();
+            path.Clear();
+            onPath.Clear();
             bool changed = false;
-            for (PdfDictionary? d = node; d is not null && chain.Count <= MaxFieldDepth; d = AsDictionary(Resolve(d.GetRaw("Parent"))))
+            int loop = int.MaxValue; // where in the path a loop through /Parent begins
+            for (PdfDictionary? d = node; d is not null; d = AsDictionary(Resolve(d.GetRaw("Parent"))))
             {
-                Charge(1);
-                chain.Add(d);
-                if (IsChanged(d))
+                if (changedFrom.TryGetValue(Identity(d), out bool known))
                 {
-                    changed = true;
-                    below.Push(d);
+                    changed = known;
+                    break;
                 }
+
+                if (onPath.TryGetValue(Identity(d), out int at))
+                {
+                    loop = at;
+                    break;
+                }
+
+                Charge(1);
+                onPath.Add(Identity(d), path.Count);
+                path.Add(d);
             }
 
-            if (changed || formWide)
+            // In a loop, each one is above each other one.
+            for (int i = loop; i < path.Count; i++)
             {
-                chain.ForEach(Rely);
+                changed |= IsChanged(path[i]);
+            }
+
+            for (int i = path.Count - 1; i >= 0; i--)
+            {
+                if (IsChanged(path[i]))
+                {
+                    changed = true;
+                    below.Push(path[i]);
+                }
+
+                changedFrom[Identity(path[i])] = changed;
+            }
+
+            if (changedFrom[Identity(node)] || formWide)
+            {
+                for (PdfDictionary? d = node; d is not null && reliedFrom.Add(Identity(d)); d = AsDictionary(Resolve(d.GetRaw("Parent"))))
+                {
+                    Charge(1);
+                    Rely(d);
+                }
             }
         }
 

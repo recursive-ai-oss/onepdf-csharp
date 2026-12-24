@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- The signature check does a bounded amount of work on every file. Where it cannot follow something to the end, the result is unknown.
+
 ## [1.28.3] - 2026-12-24
 
 ### Security

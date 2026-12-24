@@ -84,6 +84,79 @@ public partial class LaterContentTests
         ExpectUnknownOrNot(true, Update(file, (90, $"<< /Kids [9 0 R] {entry} >>")));
     }
 
+    private static int Sized(int levels) => Math.Max(100, 200 + levels);
+
+    private static byte[] Update(byte[] file, int size, params (int Number, string Body)[] objects) =>
+        SignedPdf.Append(file, objects.ToDictionary(static o => o.Number, static o => o.Body), size);
+
+    // A widget with so many dictionaries from itself to the top of its hierarchy: field 200 is the top one.
+    private static byte[] SignedChain(int levels, string leaf = "/T (total)", string top = "")
+    {
+        var objects = new List<(int, string)> { (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 200 0 R")), (9, Child(leaf, parent: 198 + levels)) };
+        for (int i = 0; i < levels - 1; i++)
+        {
+            string parent = i == 0 ? string.Empty : $"/Parent {199 + i} 0 R";
+            int kid = i == levels - 2 ? 9 : 201 + i;
+            objects.Add((200 + i, $"<< /T (l{i}) {(i == 0 ? $"/FT /Tx {top}" : string.Empty)} {parent} /Kids [{kid} 0 R] >>"));
+        }
+
+        return Signed(0, [.. objects]);
+    }
+
+    // What holds for a field is read all the way to the top, however far that is.
+    [Theory]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(34)]
+    [InlineData(1000)]
+    public void ADictionaryFarUpThatNeedsRepairIsSeen(int levels)
+    {
+        byte[] sound = SignedChain(levels);
+        ExpectUnknownOrNot(false, Update(sound, Sized(levels), (95, "<< >>")));
+
+        // The update changes the widget at the bottom; what is wrong lies at the very top.
+        byte[] broken = SignedChain(levels, top: "/Q x");
+        byte[] file = Update(broken, Sized(levels), (9, Child("/T (total) /V (999)", parent: 198 + levels)));
+        ExpectNeverValid(file);
+        Assert.Contains(SignedPdf.VerifyOne(file, Pki.Trusting()).Warnings, static w => w.Contains("(object 200;", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ALoopThroughParentsIsReadOnceAndAllOfIt()
+    {
+        byte[] broken = SignedChain(3, top: "/Parent 201 0 R /Q x");
+        byte[] file = Update(broken, Sized(3), (9, Child("/T (total) /V (999)", parent: 201)));
+        ExpectNeverValid(file);
+        Assert.Contains(SignedPdf.VerifyOne(file, Pki.Trusting()).Warnings, static w => w.Contains("(object 200;", StringComparison.Ordinal));
+    }
+
+    // Where a field lies too deep to be judged, the answer is never that the change is in order.
+    [Theory]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(1000)]
+    public void AValueSetHighAboveAReadOnlyFieldIsNeverAccepted(int levels) =>
+        ExpectNeverValid(Update(SignedChain(levels, "/T (total) /Ff 1"), Sized(levels), (200, "<< /T (l0) /FT /Tx /Kids [201 0 R] /V (999) >>")));
+
+    [Theory]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(1000)]
+    public void AFillOfAFieldThatIsReadOnlyFarAboveIsNeverAccepted(int levels) =>
+        ExpectNeverValid(Update(SignedChain(levels, top: "/Ff 1"), Sized(levels), (9, Child("/T (total) /V (999)", parent: 198 + levels))));
+
+    private static void ExpectNeverValid(byte[] file)
+    {
+        foreach (bool option in new[] { false, true })
+        {
+            PdfSignatureVerification v = SignedPdf.VerifyOne(file, new PdfSignatureVerifyOptions { TrustAnchors = Pki.Trusting().TrustAnchors, AllowUncheckedVisibleContent = option });
+            Assert.False(v.IsValid, Dump(v));
+        }
+    }
+
     // With no new object, only what the comparison reads for the change counts.
     [Fact]
     public void AnObjectNoJudgementReadsDoesNotCountForAFill()
