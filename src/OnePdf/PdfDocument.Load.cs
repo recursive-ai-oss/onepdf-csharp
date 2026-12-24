@@ -171,6 +171,19 @@ public sealed partial class PdfDocument
     internal ParsedObject? ParseIndirectAt(long position, int expectedNumber, PdfResolver resolver, DiagnosticBag? diag)
     {
         using var lx = new Lexer(_source, position);
+        try
+        {
+            return ParseIndirect(lx, position, expectedNumber, resolver, diag);
+        }
+        finally
+        {
+            // A miss or a failed read is work too, and may be tried again.
+            WorkMeter.Charge(lx.Reached - position);
+        }
+    }
+
+    private ParsedObject? ParseIndirect(Lexer lx, long position, int expectedNumber, PdfResolver resolver, DiagnosticBag? diag)
+    {
         Token a = lx.NextToken();
         Token b = lx.NextToken();
         Token c = lx.NextToken();
@@ -228,7 +241,6 @@ public sealed partial class PdfDocument
             }
         }
 
-        WorkMeter.Charge(lx.Position - position);
         if (obj is not PdfNull)
         {
             obj.Reference = new PdfReference(num, gen);
@@ -265,8 +277,17 @@ public sealed partial class PdfDocument
         using var src = new MemorySource(d.Data);
         using var lx = new Lexer(src, at);
         var parser = new ObjectParser(lx, resolver, Limits, _diag, number);
-        PdfObject? obj = parser.ReadObject(out _);
-        WorkMeter.Charge(lx.Position - at);
+        PdfObject? obj;
+        try
+        {
+            obj = parser.ReadObject(out _);
+        }
+        finally
+        {
+            // Members may share bytes, and a read that fails is not cached: every attempt is charged.
+            WorkMeter.Charge(lx.Reached - at);
+        }
+
         if (obj is null or PdfNull)
         {
             return (PdfNull.Instance, 16);
@@ -368,6 +389,7 @@ public sealed partial class PdfDocument
         long end = FindStreamEnd(lx, start, declared, out bool ok);
         if (!ok)
         {
+            WorkMeter.Charge(end - start); // the search for 'endstream' read all of this
             _diag.Warn(
                 declared < 0 ? $"The stream has no usable /Length; its data was found by scanning for endstream ({end - start} bytes)."
                              : $"The stream's /Length {declared} is wrong; its data was found by scanning for endstream ({end - start} bytes).",

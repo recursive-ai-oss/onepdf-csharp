@@ -12,17 +12,18 @@ public class WorkBudgetTests
     private static readonly TestPki Pki = TestPki.Shared;
 
     // A signed page that refers to many objects in one object stream of about a megabyte, then one more update.
-    private static byte[] LargeObjectStream()
+    private static byte[] LargeObjectStream(bool sharedTail = false)
     {
         var header = new StringBuilder();
         var body = new StringBuilder();
         for (int i = 0; i < Members; i++)
         {
-            header.Append(100 + i).Append(' ').Append(body.Length).Append(' ');
-            body.Append("<< >> ");
+            header.Append(100 + i).Append(' ').Append(sharedTail ? i : body.Length).Append(' ');
+            body.Append(sharedTail ? " " : "<< >> ");
         }
 
-        body.Append(' ', Padding);
+        // Shared tail: every member is the same integer, and telling it from a reference means looking past all the space.
+        body.Append(sharedTail ? "1" : string.Empty).Append(' ', Padding);
         using var packed = new MemoryStream();
         using (var zlib = new ZLibStream(packed, CompressionLevel.Optimal, leaveOpen: true))
         {
@@ -77,6 +78,19 @@ public class WorkBudgetTests
         Assert.False(v.IsValid);
         Assert.False(v.HasOnlyUncheckedVisibleContent);
         Assert.Empty(v.Changes);
+        Assert.Contains(v.Warnings, static w => w.Contains("its limit for loading", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ReadingAheadAndGoingBackIsCounted()
+    {
+        byte[] file = LargeObjectStream(sharedTail: true);
+        Assert.InRange(Verify(file, 64 << 20).WorkUsed, (long)Members * Padding, long.MaxValue);
+
+        PdfSignatureVerification v = Verify(file, 64 << 20, 20L * Padding);
+        Assert.Equal(PdfSignatureCoverage.Unknown, v.Coverage);
+        Assert.False(v.IsValid);
+        Assert.InRange(v.WorkUsed, 20L * Padding, 23L * Padding); // it stops at the limit, not after the last member
         Assert.Contains(v.Warnings, static w => w.Contains("its limit for loading", StringComparison.Ordinal));
     }
 

@@ -106,7 +106,25 @@ internal sealed class StrictSyntax(Lexer lexer, long end, int maxDepth) : IDispo
 
     public RepairKinds Found { get; private set; }
 
-    public long Position { get; private set; }
+    private long _position;
+    private long _furthest;
+
+    public long Position
+    {
+        get => _position;
+        private set
+        {
+            if (value < _position && _position > _furthest)
+            {
+                _furthest = _position;
+            }
+
+            _position = value;
+        }
+    }
+
+    /// <summary>How far the check has read, looking ahead included.</summary>
+    public long Reached => Math.Max(_furthest, _position);
 
     /// <summary>Told the object number of each reference a value holds.</summary>
     public Action<int>? Referred { get; init; }
