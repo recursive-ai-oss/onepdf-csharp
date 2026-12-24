@@ -358,6 +358,9 @@ structure the check cannot account for once something is appended. `SaveIncremen
 written all the same, also in strict mode. Read the property right after the call. A signature that was not good before the call is not
 listed. Comparing the update costs about as much as verifying one signature of the file.
 
+None of this needs RSA or ECDSA. On a platform without them (a browser) the changes alone decide, as if the signatures were intact,
+for the refusal and the warning alike.
+
 **Documents with no pages.** A new signature field is a widget annotation on a page, even an invisible one, so a document whose page
 tree is empty is refused with `PdfSigningError.NoPage` by `Sign`, `AddSignaturePlaceholder` and `AddDocumentTimestamp`. Signing an
 existing unsigned signature field (`FieldName`) does not need a page and still works. A `PageIndex` outside a document that has

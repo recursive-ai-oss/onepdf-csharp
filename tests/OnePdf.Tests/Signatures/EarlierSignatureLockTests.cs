@@ -23,7 +23,7 @@ public class EarlierSignatureLockTests
     private const string IncludeName2 = "/Lock << /Type /SigFieldLock /Action /Include /Fields [(Name)] /P 2 >>";
     private const string IncludeName3 = "/Lock << /Type /SigFieldLock /Action /Include /Fields [(Name)] /P 3 >>";
 
-    private static byte[] Signed(string lockEntry, int? certify = null, bool permissions = true)
+    internal static byte[] Signed(string lockEntry, int? certify = null, bool permissions = true)
     {
         var options = new SignedPdf.Options { ExtraFieldEntries = lockEntry, CertifyLevel = certify };
         byte[] unsigned = SignedPdf.BaseFile(options, out _);
@@ -40,7 +40,7 @@ public class EarlierSignatureLockTests
     }
 
     // Does one thing to the document and writes it; what was written is in the stream even when the call throws.
-    private static void Do(PdfDocument doc, string action, MemoryStream output, bool breaking)
+    internal static void Do(PdfDocument doc, string action, MemoryStream output, bool breaking)
     {
         var save = new PdfSaveOptions { AllowBreakingCertification = breaking };
         var sign = new PdfSigningOptions { AllowBreakingCertification = breaking, FieldName = action == "sign-sig2" ? "Sig2" : "New" };

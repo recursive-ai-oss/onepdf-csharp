@@ -14,7 +14,11 @@ internal static class SignatureVerifier
 {
     public static PdfSignatureVerification Verify(PdfSignature sig, PdfSignatureVerifyOptions options, CancellationToken ct, bool compareRevisions = true, SignatureChecks? checks = null)
     {
-        PdfCryptoProvider.RequirePublicKey();
+        if (checks is not { TolerateMissingCryptography: true })
+        {
+            PdfCryptoProvider.RequirePublicKey();
+        }
+
         var v = new PdfSignatureVerification(sig) { RequireKeyUsage = options.RequireSigningKeyUsage };
         var warnings = new List<string>();
         ByteRangeInfo br = sig.Range;
@@ -187,6 +191,7 @@ internal static class SignatureVerifier
     {
         v.Integrity = o.Integrity;
         v.SignatureCheck = o.Signature;
+        v.NotCheckable = o.NotCheckable;
         // The pool disposes its certificates when verification ends, so the caller gets an independent copy.
         v.SignerCertificate = o.Cert is null ? null : X509CertificateLoader.LoadCertificate(o.CertDer);
         v.SignerCertificateDer = o.Info is null ? null : o.CertDer;
@@ -265,6 +270,7 @@ internal static class SignatureVerifier
         public string? DigestName;
         public string? SigName;
         public bool Weak;
+        public bool NotCheckable;
         public DateTimeOffset? SigningTime;
     }
 
@@ -503,7 +509,7 @@ internal static class SignatureVerifier
                 ok = provider.EcdsaVerify(info.SubjectPublicKeyInfo, hash, signedData, si.Signature);
             }
         }
-        catch (PdfCryptoUnavailableException e)
+        catch (Exception e) when (e is PdfCryptoUnavailableException or PlatformNotSupportedException)
         {
             unchecked_ = true;
             warnings.Add("The signature could not be checked: " + e.Message);
@@ -515,6 +521,7 @@ internal static class SignatureVerifier
 
         if (unchecked_)
         {
+            o.NotCheckable = true;
             warnings.Add("The signature was made without signed attributes and needs a digest-level check, which this platform's crypto provider does not offer; it was not checked.");
             o.Signature = PdfCheckStatus.NotChecked;
             o.Integrity = PdfCheckStatus.NotChecked;
@@ -704,6 +711,7 @@ internal static class SignatureVerifier
         v.Timestamp = ts;
         v.Integrity = ts.Imprint;
         v.SignatureCheck = ts.Signature;
+        v.NotCheckable = ts.NotCheckable;
         v.SignerCertificate = ts.Certificate;
         v.SignerCertificateDer = ts.CertificateDer;
         v.Chain = ts.Chain;
@@ -772,6 +780,7 @@ internal static class SignatureVerifier
 
         SignerOutcome o = CheckSigner(sd, sd.Signers[0], name => HashBytes(name, content), tokenPool, w);
         r.Signature = o.Integrity == PdfCheckStatus.Valid ? o.Signature : PdfCheckStatus.Invalid;
+        r.NotCheckable = o.NotCheckable;
         r.Certificate = o.Cert is null ? null : X509CertificateLoader.LoadCertificate(o.CertDer);
         r.CertificateDer = o.Info is null ? null : o.CertDer;
         if (o.Info is not null)

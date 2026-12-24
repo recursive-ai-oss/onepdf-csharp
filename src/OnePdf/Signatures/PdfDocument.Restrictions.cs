@@ -90,10 +90,15 @@ public partial class PdfDocument
     private static PdfSignature? Find(IReadOnlyList<PdfSignature> signatures, EarlierSignature wanted) =>
         signatures.FirstOrDefault(s => KeyOf(s) == wanted.Key);
 
+    // The check of one signature for the purpose of a save. It needs no cryptography to compare revisions, so a platform that has
+    // none (a browser) judges by the changes and takes the signature to hold.
+    private static PdfSignatureVerification Examine(PdfSignature signature, PdfSignatureVerifyOptions options, CancellationToken ct) =>
+        SignatureVerifier.Verify(signature, options, ct, checks: new SignatureChecks { TolerateMissingCryptography = true });
+
     // What the check says about one signature, without any trust in certificates.
     private static Verdict Judge(PdfSignature signature, CancellationToken ct)
     {
-        PdfSignatureVerification v = signature.Verify(null, ct);
+        PdfSignatureVerification v = Examine(signature, new PdfSignatureVerifyOptions(), ct);
         return new Verdict(
             IsIntact(v),
             v.Coverage is PdfSignatureCoverage.WholeDocument or PdfSignatureCoverage.EarlierRevisionAllowedChanges,
@@ -101,7 +106,9 @@ public partial class PdfDocument
             [.. v.Changes.Where(static c => !c.Allowed && !c.IsUncheckedVisibleContent)]);
     }
 
-    private static bool IsIntact(PdfSignatureVerification v) => v.Integrity == PdfCheckStatus.Valid && v.SignatureCheck == PdfCheckStatus.Valid;
+    private static bool IsIntact(PdfSignatureVerification v) =>
+        (v.Integrity == PdfCheckStatus.Valid && v.SignatureCheck == PdfCheckStatus.Valid)
+        || (v.NotCheckable && v.Integrity != PdfCheckStatus.Invalid && v.SignatureCheck != PdfCheckStatus.Invalid);
 
     // The signatures whose verdicts decide about an update. Comparing revisions is the costly part of a check, and it is done for
     // every signature separately. A newer signature is compared under every earlier lock and the certification, so the newest one
@@ -570,7 +577,7 @@ public partial class PdfDocument
         // The signature alone, without the costly comparison of revisions.
         public bool IsIntactBefore(EarlierSignature s, CancellationToken ct) =>
             Find(Original.GetSignatures(), s) is { } found
-            && IsIntact(found.Verify(new PdfSignatureVerifyOptions { AnalyzeModifications = false }, ct));
+            && IsIntact(Examine(found, new PdfSignatureVerifyOptions { AnalyzeModifications = false }, ct));
 
         public int? LevelSeenBy(EarlierSignature s) =>
             (s.Revision >= 0 && s.Revision < Original.Revisions.Count ? ModificationAnalyzer.DocMdpLevel(Original.Revisions[s.Revision]) : null)

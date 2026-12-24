@@ -272,6 +272,8 @@ public sealed class PdfSignatureVerifyOptions
 /// <summary>An RFC 3161 time-stamp token found in a signature (or a document time-stamp) and what was checked on it.</summary>
 public sealed class PdfTimestampResult
 {
+    internal bool NotCheckable { get; set; }
+
     internal PdfTimestampResult()
     {
     }
@@ -398,6 +400,9 @@ public sealed class PdfSignatureVerification
     internal long WorkUsed { get; set; }
 
     internal long WorkBudget { get; set; }
+
+    /// <summary>The signature value was not checked because the platform or its crypto provider cannot.</summary>
+    internal bool NotCheckable { get; set; }
 
     /// <summary>The document permission level (1 to 3) in force for this signature's revision, or null when the document is not certified.</summary>
     public int? DocMdpPermission { get; internal set; }
