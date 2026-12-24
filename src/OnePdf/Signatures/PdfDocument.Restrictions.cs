@@ -12,8 +12,15 @@ public partial class PdfDocument
     private const int MaxLockedNameLength = 4096;
     private const int MaxFieldParts = 10_000;
 
+    // What is spent on older signatures once a loss is found: a number of comparisons, fewer where the file is large.
+    private const int MaxOlderComparisons = 8;
+    private const long MaxOlderComparedBytes = 64L << 20;
+
     private EarlierSignatures? _earlier;
     private HashSet<string>? _reportedAtRisk;
+
+    // What a signing call found, reported once its output is written.
+    private AtRisk _toReport = AtRisk.None;
 
     /// <summary>
     /// The field names of the signatures that the last <c>Sign</c>, <c>AddSignaturePlaceholder</c>, <c>AddDocumentTimestamp</c> or
@@ -23,6 +30,7 @@ public partial class PdfDocument
     /// certificates plays no part. A warning naming the signature is added to <see cref="Diagnostics"/> once for each, also in
     /// strict mode: nothing is thrown for it. A signature without a field is listed as an empty string. The newest signature that
     /// was good is compared first and the older ones only when it loses, so that a call costs one comparison when nothing is lost.
+    /// Once it is lost, only a few older ones are compared, fewer in a large file, and the rest are listed without a comparison.
     /// Where the check itself cannot be made, all signatures are listed. A full <c>Save</c> does not set this; it breaks every
     /// signature.
     /// </summary>
@@ -92,13 +100,14 @@ public partial class PdfDocument
 
     // The check of one signature for the purpose of a save. It needs no cryptography to compare revisions, so a platform that has
     // none (a browser) judges by the changes and takes the signature to hold.
-    private static PdfSignatureVerification Examine(PdfSignature signature, PdfSignatureVerifyOptions options, CancellationToken ct) =>
-        SignatureVerifier.Verify(signature, options, ct, checks: new SignatureChecks { TolerateMissingCryptography = true });
+    private static PdfSignatureVerification Examine(PdfSignature signature, PdfSignatureVerifyOptions options, CancellationToken ct,
+        SignatureChecks? checks = null) =>
+        SignatureVerifier.Verify(signature, options, ct, checks: checks ?? new SignatureChecks { TolerateMissingCryptography = true });
 
     // What the check says about one signature, without any trust in certificates.
-    private static Verdict Judge(PdfSignature signature, CancellationToken ct)
+    private static Verdict Judge(PdfSignature signature, CancellationToken ct, SignatureChecks? checks = null)
     {
-        PdfSignatureVerification v = Examine(signature, new PdfSignatureVerifyOptions(), ct);
+        PdfSignatureVerification v = Examine(signature, new PdfSignatureVerifyOptions(), ct, checks);
         return new Verdict(
             IsIntact(v),
             v.Coverage is PdfSignatureCoverage.WholeDocument or PdfSignatureCoverage.EarlierRevisionAllowedChanges,
@@ -157,9 +166,10 @@ public partial class PdfDocument
 
     // Checks the update at the end of these bytes. Throws when refusing is asked for and a certification or a lock forbids it;
     // returns the signatures that were good before and are not any more.
-    private AtRisk AssessUpdate(EarlierSignatures earlier, ReadOnlyMemory<byte> updated, bool refuse, CancellationToken ct)
+    private AtRisk AssessUpdate(EarlierSignatures earlier, ReadOnlyMemory<byte> updated, bool refuse, CancellationToken ct,
+        long pendingHole = -1)
     {
-        using var check = new UpdateCheck(this, earlier, updated);
+        using var check = new UpdateCheck(this, earlier, updated) { PendingHole = pendingHole };
         if (refuse)
         {
             Refuse(earlier, check, ct);
@@ -167,7 +177,7 @@ public partial class PdfDocument
 
         try
         {
-            return new AtRisk(LostBy(earlier, check, ct), Checked: true);
+            return LostBy(earlier, check, ct);
         }
         catch (Exception e) when (e is PdfException and not PdfSourceChangedException or PdfCryptoUnavailableException)
         {
@@ -176,15 +186,15 @@ public partial class PdfDocument
         }
     }
 
-    private static AtRisk Unchecked(EarlierSignatures earlier) => new([.. earlier.Signatures], Checked: false);
+    private static AtRisk Unchecked(EarlierSignatures earlier) => new([], [.. earlier.Signatures]);
 
     // The signatures that were good before the update and are not after it. Trust in certificates plays no part.
-    private static List<EarlierSignature> LostBy(EarlierSignatures earlier, UpdateCheck check, CancellationToken ct)
+    private static AtRisk LostBy(EarlierSignatures earlier, UpdateCheck check, CancellationToken ct)
     {
         EarlierSignature[] newestFirst = [.. earlier.Signatures.Where(static s => s.Revision >= 0).OrderByDescending(static s => s.Revision)];
         if (newestFirst.Length == 0)
         {
-            return [];
+            return AtRisk.None;
         }
 
         bool Lost(EarlierSignature s) => check.Before(s, ct) is { Intact: true, Acceptable: true } && !check.After(s, ct).Acceptable;
@@ -222,37 +232,58 @@ public partial class PdfDocument
 
         if (newest is null)
         {
-            return [];
+            return AtRisk.None;
         }
 
         List<EarlierSignature> lost = [];
+        List<EarlierSignature> notCompared = [];
+        long comparisons = Math.Min(MaxOlderComparisons, MaxOlderComparedBytes / Math.Max(1, check.Length));
         bool newestLost = !check.After(newest, ct).Acceptable;
         bool unseenCertification = earlier.Certification is { } certified && certified < (check.LevelSeenBy(newest) ?? 4);
         foreach (EarlierSignature s in newestFirst)
         {
             ct.ThrowIfCancellationRequested();
+            if (newestLost && s != newest && comparisons <= 0)
+            {
+                notCompared.Add(s);
+                continue;
+            }
+
             bool look = s == newest ? newestLost : (newestLost || (unseenCertification && s.Certifies)) && check.IsIntactBefore(s, ct);
+            if (look && s != newest)
+            {
+                comparisons--;
+            }
+
             if (look && Lost(s))
             {
                 lost.Add(s);
             }
         }
 
-        return lost;
+        return new AtRisk(lost, notCompared);
     }
 
     private void Report(AtRisk atRisk)
     {
-        SignaturesAtRisk = [.. atRisk.Signatures.Select(static s => s.Field)];
-        foreach (EarlierSignature s in atRisk.Signatures)
+        SignaturesAtRisk = [.. atRisk.Lost.Concat(atRisk.NotCompared).Select(static s => s.Field)];
+        foreach (EarlierSignature s in atRisk.Lost)
         {
-            if ((_reportedAtRisk ??= new(StringComparer.Ordinal)).Add(s.Key))
-            {
-                string name = s.Field.Length > 0 ? $"the signature in field '{s.Field}'" : "a signature";
-                _diag.Advise(atRisk.Checked
-                    ? $"What was written costs {name} its good result: the signature check now finds a later change forbidden, or cannot confirm one."
-                    : $"What was written may cost {name} its good result: the update could not be checked.");
-            }
+            Advise(s, "What was written costs", "the signature check now finds a later change forbidden, or cannot confirm one.");
+        }
+
+        foreach (EarlierSignature s in atRisk.NotCompared)
+        {
+            Advise(s, "What was written may cost", "the update was not checked against it.");
+        }
+    }
+
+    private void Advise(EarlierSignature s, string what, string why)
+    {
+        if ((_reportedAtRisk ??= new(StringComparer.Ordinal)).Add(s.Key))
+        {
+            string name = s.Field.Length > 0 ? $"the signature in field '{s.Field}'" : "a signature";
+            _diag.Advise($"{what} {name} its good result: {why}");
         }
     }
 
@@ -520,10 +551,10 @@ public partial class PdfDocument
         public bool Counts => Intact && (Acceptable || OnlyUnchecked);
     }
 
-    // The signatures to warn about; not checked means that they are listed because the check could not be made.
-    private sealed record AtRisk(IReadOnlyList<EarlierSignature> Signatures, bool Checked)
+    // The signatures to warn about: those the check finds lost, and those listed without having been compared.
+    private sealed record AtRisk(IReadOnlyList<EarlierSignature> Lost, IReadOnlyList<EarlierSignature> NotCompared)
     {
-        public static AtRisk None { get; } = new([], Checked: true);
+        public static AtRisk None { get; } = new([], []);
     }
 
     // A signature of the file as opened. The byte range and the field tell signatures apart across revisions; the revision it covers
@@ -548,6 +579,10 @@ public partial class PdfDocument
         private PdfDocument? _output;
         private IReadOnlyList<PdfSignature>? _signatures;
 
+        public int Length => updated.Length;
+
+        public long PendingHole { get; init; } = -1;
+
         public PdfDocument Original => _original ??= document.OpenPrefix(document._source.Length);
 
         public PdfDocument Output => _output ??= Create(new MemorySource(updated), document._options with { AllowEditing = false, Strict = false });
@@ -558,7 +593,8 @@ public partial class PdfDocument
         {
             if (!_after.TryGetValue(s.Key, out Verdict? v))
             {
-                _after[s.Key] = v = Find(Signatures, s) is { } found ? Judge(found, ct) : new Verdict(false, false, false, []);
+                var checks = new SignatureChecks { TolerateMissingCryptography = true, PendingHole = PendingHole };
+                _after[s.Key] = v = Find(Signatures, s) is { } found ? Judge(found, ct, checks) : new Verdict(false, false, false, []);
             }
 
             return v;

@@ -470,4 +470,93 @@ public class EarlierSignatureLockTests
         Do(doc, action, output, breaking: true);
         Assert.Equal(warned ? ["Sig1"] : [], doc.SignaturesAtRisk);
     }
+
+    [Fact]
+    public void OnceASignatureIsLostOnlyAFewOlderOnesAreCompared()
+    {
+        byte[] signed = Signed(string.Empty);
+        for (int i = 2; i <= 12; i++)
+        {
+            using var next = new MemoryStream();
+            using (PdfDocument doc = Editable(signed))
+            {
+                doc.Sign(next, Credential(TestPki.Shared.EcSigner), new PdfSigningOptions { FieldName = $"Next{i}" });
+                Assert.Empty(doc.SignaturesAtRisk);
+            }
+
+            signed = next.ToArray();
+        }
+
+        using PdfDocument last = Editable(signed);
+        last.RotatePage(0, 90);
+        last.SaveIncremental(Stream.Null);
+
+        // The newest and eight older ones are compared; the last three are listed all the same.
+        Assert.Equal(12, last.SignaturesAtRisk.Distinct().Count());
+        Assert.Equal(9, last.Diagnostics.Count(static d => d.Message.StartsWith("What was written costs", StringComparison.Ordinal)));
+        Assert.Equal(3, last.Diagnostics.Count(static d => d.Message.StartsWith("What was written may cost", StringComparison.Ordinal)));
+    }
+
+    // A new field is accepted for its own signature, which a placeholder and a signing call do not have yet when they are judged.
+    [Theory]
+    [InlineData(All, false)]
+    [InlineData(ExcludeOther, false)]
+    [InlineData(All1, true)]
+    public void SigningIsJudgedByTheFinishedSignature(string lockEntry, bool refused)
+    {
+        byte[] signed = Signed(lockEntry);
+        refused |= NewFieldsForbidden;
+        foreach (string action in (string[])["sign-new", "placeholder"])
+        {
+            using var output = new MemoryStream();
+            using PdfDocument doc = Editable(signed);
+            if (refused)
+            {
+                Assert.Throws<PdfSigningException>(() => Do(doc, action, output, breaking: false));
+                Assert.Equal(0, output.Length);
+            }
+            else
+            {
+                Do(doc, action, output, breaking: false);
+                Assert.Empty(doc.SignaturesAtRisk);
+            }
+        }
+
+        // A signer whose value does not verify makes a file the check refuses, so it is not written.
+        using var broken = new MemoryStream();
+        using PdfDocument last = Editable(signed);
+        var credential = PdfSigningCredential.FromExternalSigner(TestPki.Shared.EcSigner, static _ => new byte[64]);
+        Assert.ThrowsAny<PdfException>(() => last.Sign(broken, credential, new PdfSigningOptions { FieldName = "New" }));
+        Assert.Equal(0, broken.Length);
+    }
+
+    [Theory]
+    [InlineData("save")]
+    [InlineData("sign")]
+    [InlineData("timestamp")]
+    [InlineData("placeholder")]
+    public void ACallThatThrowsNamesNoSignature(string call)
+    {
+        using PdfDocument doc = Editable(Signed(string.Empty));
+        doc.RotatePage(0, 90);
+        using var failing = new FailingStream();
+        Assert.Throws<IOException>(() => Do(doc, call == "sign" ? "sign-new" : call == "save" ? "nothing" : call, failing, breaking: false));
+        Assert.Empty(doc.SignaturesAtRisk);
+        Assert.DoesNotContain(doc.Diagnostics, static d => d.Message.Contains("its good result"));
+
+        doc.SaveIncremental(Stream.Null);
+        Assert.Equal(["Sig1"], doc.SignaturesAtRisk);
+        Assert.Throws<ArgumentNullException>(() => doc.SaveIncremental(null!));
+        Assert.Empty(doc.SignaturesAtRisk);
+        doc.SaveIncremental(Stream.Null);
+        Assert.Throws<ArgumentNullException>(() => doc.Sign((Stream)null!, Credential(TestPki.Shared.EcSigner)));
+        Assert.Empty(doc.SignaturesAtRisk);
+    }
+
+    private sealed class FailingStream : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count) => throw new IOException("full");
+
+        public override void Write(ReadOnlySpan<byte> buffer) => throw new IOException("full");
+    }
 }

@@ -116,6 +116,7 @@ public sealed partial class PdfDocument
     /// <exception cref="OperationCanceledException">Cancelled.</exception>
     public PdfSigningResult Sign(Stream output, PdfSigningCredential credential, PdfSigningOptions? options = null, CancellationToken cancellationToken = default)
     {
+        SignaturesAtRisk = [];
         ArgumentNullException.ThrowIfNull(output);
         if (!output.CanWrite)
         {
@@ -124,6 +125,7 @@ public sealed partial class PdfDocument
 
         (byte[] buffer, int length, PdfSigningResult result) = SignToMemory(credential, options, cancellationToken);
         output.Write(buffer, 0, length);
+        Report(_toReport);
         return result;
     }
 
@@ -135,10 +137,15 @@ public sealed partial class PdfDocument
     /// <returns>The field name and the sizes.</returns>
     public PdfSigningResult Sign(string path, PdfSigningCredential credential, PdfSigningOptions? options = null, CancellationToken cancellationToken = default)
     {
+        SignaturesAtRisk = [];
         ArgumentNullException.ThrowIfNull(path);
         (byte[] buffer, int length, PdfSigningResult result) = SignToMemory(credential, options, cancellationToken);
-        using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.SequentialScan);
-        file.Write(buffer, 0, length);
+        using (var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.SequentialScan))
+        {
+            file.Write(buffer, 0, length);
+        }
+
+        Report(_toReport);
         return result;
     }
 
@@ -159,6 +166,7 @@ public sealed partial class PdfDocument
     /// <see cref="PdfCertificationLevel.NoChanges"/> still takes a time-stamp (ISO 32000-2 12.8.2.2.1).</exception>
     public PdfSigningResult AddDocumentTimestamp(Stream output, PdfTimestampCallback timestamp, PdfTimestampOptions? options = null, CancellationToken cancellationToken = default)
     {
+        SignaturesAtRisk = [];
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(timestamp);
         if (!output.CanWrite)
@@ -179,6 +187,7 @@ public sealed partial class PdfDocument
         };
         (byte[] buffer, int length, PdfSigningResult result) = Execute(job, cancellationToken);
         output.Write(buffer, 0, length);
+        Report(_toReport);
         return result;
     }
 
@@ -218,6 +227,7 @@ public sealed partial class PdfDocument
     /// <exception cref="ArgumentException">An option is out of range or the stream is not writable.</exception>
     public PdfSignaturePlaceholder AddSignaturePlaceholder(Stream output, PdfSigningOptions? options = null, int contentsReserve = 16 << 10, CancellationToken cancellationToken = default)
     {
+        SignaturesAtRisk = [];
         ArgumentNullException.ThrowIfNull(output);
         if (!output.CanWrite)
         {
@@ -226,6 +236,7 @@ public sealed partial class PdfDocument
 
         (byte[] buffer, int length, PdfSignaturePlaceholder result) = PlaceholderToMemory(options, contentsReserve, cancellationToken);
         output.Write(buffer, 0, length);
+        Report(_toReport);
         return result;
     }
 
@@ -237,10 +248,15 @@ public sealed partial class PdfDocument
     /// <returns>The field name, the hole offsets, and the digest.</returns>
     public PdfSignaturePlaceholder AddSignaturePlaceholder(string path, PdfSigningOptions? options = null, int contentsReserve = 16 << 10, CancellationToken cancellationToken = default)
     {
+        SignaturesAtRisk = [];
         ArgumentNullException.ThrowIfNull(path);
         (byte[] buffer, int length, PdfSignaturePlaceholder result) = PlaceholderToMemory(options, contentsReserve, cancellationToken);
-        using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.SequentialScan);
-        file.Write(buffer, 0, length);
+        using (var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.SequentialScan))
+        {
+            file.Write(buffer, 0, length);
+        }
+
+        Report(_toReport);
         return result;
     }
 
@@ -376,7 +392,6 @@ public sealed partial class PdfDocument
             throw new PdfFormatException("The file was rebuilt by scanning, so there is no cross-reference section to chain a signature update to; save it with Save and sign the result.");
         }
 
-        SignaturesAtRisk = [];
         IReadOnlyList<PdfSignature> existing = GetSignatures();
         PdfSigningOptions? so = job.Options;
         (PdfFormField? field, string resolvedName) = ResolveField(job, existing.Count);
@@ -504,12 +519,13 @@ public sealed partial class PdfDocument
         Encoding.ASCII.GetBytes(tail, buffer.AsSpan(rangeAt + marker.Length - 33, tail.Length));
 
         // Whether a certification or a lock forbids the update is decided by the signature check on the update as written; a signer is
-        // not asked for a signature that would be refused. A time-stamp is checked with its token, which is what tells it apart.
+        // not asked for a signature that would be refused, so the check takes the one still to be made to verify, as every value written
+        // here does. A time-stamp is checked with its token, which is what tells it apart.
         bool refusable = earlier.Protects && !job.AllowBreaking;
         AtRisk atRisk = AtRisk.None;
         if (earlier.Signatures.Count > 0 && !job.IsDocumentTimestamp)
         {
-            atRisk = AssessUpdate(earlier, buffer.AsMemory(0, length), refusable, ct);
+            atRisk = AssessUpdate(earlier, buffer.AsMemory(0, length), refusable, ct, pendingHole: lt);
         }
 
         byte[] digest = HashRanges(buffer, lt, gt + 1, length, job.Hash);
@@ -519,7 +535,7 @@ public sealed partial class PdfDocument
             job.HoleStart = lt;
             job.HoleEnd = gt + 1;
             job.Digest = digest;
-            Report(atRisk);
+            _toReport = atRisk;
             return (buffer, length, new PdfSigningResult(fieldName, job.Reserve, 0, length, false));
         }
 
@@ -554,7 +570,7 @@ public sealed partial class PdfDocument
             atRisk = AssessUpdate(earlier, buffer.AsMemory(0, length), refusable, ct);
         }
 
-        Report(atRisk);
+        _toReport = atRisk;
 
         return (buffer, length, new PdfSigningResult(fieldName, job.Reserve, cms.Length, length, job.Timestamp is not null));
     }

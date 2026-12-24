@@ -1589,6 +1589,12 @@ internal static class ModificationAnalyzer
                 return matches;
             }
 
+            // The signature being made has no value yet, and will be one that verifies.
+            if (_checks.PendingHole >= 0 && s.ByteRange is { Count: 4 } range && range[1] == _checks.PendingHole)
+            {
+                return true;
+            }
+
             try
             {
                 PdfSignatureVerification v = SignatureVerifier.Verify(s, new PdfSignatureVerifyOptions { AnalyzeModifications = false }, _ct, checks: _checks);

@@ -373,7 +373,8 @@ new page content on a file that is neither certified nor locked, a change that t
 structure the check cannot account for once something is appended. `SaveIncremental`, `Sign`, `AddSignaturePlaceholder` and
 `AddDocumentTimestamp` then list those signatures in `PdfDocument.SignaturesAtRisk` and add a warning to `Diagnostics`; the file is
 written all the same, also in strict mode. Read the property right after the call. A signature that was not good before the call is not
-listed. Comparing the update costs about as much as verifying one signature of the file.
+listed. While nothing is lost, comparing the update costs about as much as verifying one signature of the file; once a signature is lost,
+at most eight older ones are compared (fewer in a large file) and the rest are listed without a comparison.
 
 None of this needs RSA or ECDSA. On a platform without them (a browser) the changes alone decide, as if the signatures were intact,
 for the refusal and the warning alike.

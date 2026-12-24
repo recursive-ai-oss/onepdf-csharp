@@ -32,6 +32,12 @@ internal sealed class SignatureChecks
     /// </summary>
     public bool TolerateMissingCryptography { get; init; }
 
+    /// <summary>
+    /// Where an update is judged before its signature is made: the start of the /Contents hole of that signature, which is then
+    /// taken to verify, as a signing call makes sure of every value it writes. Otherwise -1.
+    /// </summary>
+    public long PendingHole { get; init; } = -1;
+
     /// <summary>By signature dictionary: the revision it covers when it proves its signer, else -1.</summary>
     public Dictionary<int, int> Covered { get; } = [];
 
