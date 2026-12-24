@@ -315,7 +315,8 @@ internal static class ModificationAnalyzer
     private static void RefuseTakenNames(LaterContent later, int r, IReadOnlyList<PdfRevision> revs,
         List<PdfSignatureChange> changes, HashSet<int> alsoRead, List<string> gaveUp)
     {
-        (IReadOnlyCollection<int> taken, IReadOnlyCollection<int> remapped, string? unclear) = later.TakenNames(r + 1, revs.Count - 1);
+        (IReadOnlyCollection<int> taken, IReadOnlyCollection<int> remapped, IReadOnlyCollection<int> widgets, string? unclear) =
+            later.TakenNames(r + 1, revs.Count - 1);
         if (unclear is not null)
         {
             gaveUp.Add(unclear);
@@ -335,6 +336,7 @@ internal static class ModificationAnalyzer
 
         Report(taken, "a field was added under the name of another field");
         Report(remapped, "the mapping name of a field was added, changed or removed");
+        Report(widgets, "a widget without a name was given a value of its own under a field");
 
         void Report(IReadOnlyCollection<int> numbers, string why)
         {

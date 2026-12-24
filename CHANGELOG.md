@@ -8,6 +8,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - Signature verification: a change to a field below a read-only field or a push button is judged as a change to a read-only field or a push button.
 - Signature verification: an update that adds a form field under the full name of an existing field is not allowed.
+- Signature verification: an entry of the form's field list is named from the top as well as through its `/Parent`, and a widget without a name may not be given a value of its own under a field.
 - Signature verification: a mapping name counts as a field name and may not change; an added field must have well-formed names and sound references.
 - Signature verification: the result is unknown when an update adds an object that no understood change accounts for.
 

@@ -90,6 +90,9 @@ internal sealed partial class LaterContent
         public required List<PdfDictionary> Reached;
         public required Dictionary<object, List<PdfDictionary>> Listers;
         public readonly Dictionary<object, FieldNode> Nodes = [];
+
+        // The entries of the form's /Fields: each is also named from the top, whatever its /Parent says.
+        public readonly HashSet<object> Entries = [];
     }
 
     private readonly record struct Title(int Bytes, string[]? Parts);
@@ -172,7 +175,19 @@ internal sealed partial class LaterContent
         // before any field is judged.
         var fields = new Fields { Revision = rev, Reached = [], Listers = [] };
         PdfObject? acroForm = Get(rev, catalog, "AcroForm");
-        bool read = !IsOdd(acroForm) && (acroForm is not PdfDictionary form || Push(Get(rev, form, "Fields"), Listed.Field));
+        PdfObject? listedFields = acroForm is PdfDictionary form ? Get(rev, form, "Fields") : null;
+        bool read = !IsOdd(acroForm) && Push(listedFields, Listed.Field);
+        if (read && forNames && listedFields is PdfArray entries)
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (rev.Resolve(entries.GetRaw(i)) is PdfDictionary entry)
+                {
+                    fields.Entries.Add(Identity(entry));
+                }
+            }
+        }
+
         work.Push((root.Reference is { } top ? top : root, Listed.Page));
         while (read && work.Count > 0)
         {
@@ -384,7 +399,7 @@ internal sealed partial class LaterContent
 
         // Without a /Parent, a field's own /T is a name of it, whatever lists it too.
         bool ownName = t.Parts is not null && uppers.Count > 0 && Get(rev, d, "Parent") is not PdfDictionary;
-        if (inherited.Count == 0 || (ownName && !inherited.Contains(names.Root)))
+        if (inherited.Count == 0 || ((ownName || fields.Entries.Contains(Identity(d))) && !inherited.Contains(names.Root)))
         {
             inherited.Add(names.Root);
         }
@@ -515,6 +530,12 @@ internal sealed partial class LaterContent
 
         foreach (FullName name in node.Names)
         {
+            // Beside other names, the empty one only says that names start over below this entry.
+            if (name == names.Root && node.Names.Count > 1)
+            {
+                continue;
+            }
+
             if (names.All || name.Excluded < names.Excludes)
             {
                 return true;
@@ -566,6 +587,11 @@ internal sealed partial class LaterContent
         foreach (FullName name in at)
         {
             WorkMeter.Charge(16);
+            if (name == names.Root && setter.Names.Count > 1)
+            {
+                continue;
+            }
+
             (name.Set ??= new ValuesSet()).Add(identity, set);
         }
     }
@@ -705,6 +731,11 @@ internal sealed partial class LaterContent
 
             foreach (FullName name in node.Names)
             {
+                if (name == names.Root && node.Names.Count > 1)
+                {
+                    continue;
+                }
+
                 for (FullName? n = name; n is not null && (n == name || n.Segments > 0); n = n.Up)
                 {
                     WorkMeter.Charge(4);
