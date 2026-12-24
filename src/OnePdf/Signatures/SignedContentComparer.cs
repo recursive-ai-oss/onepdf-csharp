@@ -227,6 +227,8 @@ internal sealed class SignedContentComparer
                     break;
                 case "DSS":
                     break;
+                case "Extensions" when ModificationAnalyzer.OnlyAddsExtensions(_signed, x, _current, y):
+                    break;
                 case "Metadata":
                     // Another metadata stream is for the revision rules to judge; the signed one, if still named, must be as it was.
                     if (x is PdfReference was && y is PdfReference now && was.Number == now.Number)

@@ -34,7 +34,7 @@ namespace OnePdf.Internal;
 /// document resolve to, and whatever either refuses is refused. When any part of this cannot be completed, the result is
 /// "not allowed" and says so.</para>
 /// </summary>
-internal static class ModificationAnalyzer
+internal static partial class ModificationAnalyzer
 {
     private const int MaxChangedObjects = 1 << 20;
     private const int MaxCompareNodes = 1 << 18;
@@ -1033,6 +1033,12 @@ internal static class ModificationAnalyzer
             _locks = locks;
         }
 
+        // The object that held the signed catalog's /Extensions, unless it is also something else.
+        private bool IsSignedExtensions(int n, PdfDictionary signed) =>
+            _signed.Catalog?.GetRaw("Extensions") is PdfReference r && r.Number == n
+            && (signed.GetRaw("Type") is null || signed.GetName("Type") == "Extensions")
+            && !Array.Exists(["FT", "Subtype", "Rect", "Parent", "Kids", "Fields", "Pages", "Contents", "Resources"], signed.ContainsKey);
+
         public Verdict Deleted(int n, PdfObject before)
         {
             PdfDictionary? d = Dict(before);
@@ -1066,6 +1072,11 @@ internal static class ModificationAnalyzer
             if (n == InfoNumber())
             {
                 return new Verdict(PdfChangeCategory.Other, true, "document information changed");
+            }
+
+            if (IsSignedExtensions(n, b) && OnlyAddsExtensions(_signed, b, _newest, a))
+            {
+                return new Verdict(PdfChangeCategory.Other, true, "developer extensions added");
             }
 
             List<string> keys = DiffKeys(b, a);
@@ -1162,6 +1173,14 @@ internal static class ModificationAnalyzer
                 {
                     case "DSS":
                         why.Add("validation data");
+                        break;
+                    case "Extensions" when OnlyAddsExtensions(_signed, b.GetRaw(k), _newest, a.GetRaw(k)):
+                        why.Add("developer extensions added");
+                        if (Severity(PdfChangeCategory.Other) > Severity(cat))
+                        {
+                            cat = PdfChangeCategory.Other;
+                        }
+
                         break;
                     case "Metadata":
                         why.Add("metadata");
