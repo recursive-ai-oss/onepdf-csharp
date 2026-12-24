@@ -311,7 +311,7 @@ public partial class PdfDocument
             // Only what this update adds counts: the check may already refuse something in the file as it was.
             PdfSignatureChange[] added = after.Forbidden.Length == 0 ? [] :
             [
-                .. after.Forbidden.Where(c => !check.Before(s, ct).Forbidden.Any(b => b.ObjectNumber == c.ObjectNumber && b.Description == c.Description)),
+                .. after.Forbidden.Where(c => !check.Before(s, ct).Forbidden.Any(b => b.ObjectNumber == c.ObjectNumber && b.Description == c.Description && b.ByLock == c.ByLock)),
             ];
             if (added.Length == 0)
             {
@@ -327,6 +327,12 @@ public partial class PdfDocument
 
             foreach (PdfSignatureChange change in added)
             {
+                // A field without a name has none for a lock to list; the check says when one covers it all the same.
+                if (change.ByLock)
+                {
+                    throw Forbidden($"This update is not allowed by a field lock: object {change.ObjectNumber}, {change.Description}");
+                }
+
                 if (LockedBy(earlier, check.Output, change.ObjectNumber) is { } holder)
                 {
                     throw Forbidden($"This update is not allowed by the field lock of {holder}: object {change.ObjectNumber}, {change.Description}");

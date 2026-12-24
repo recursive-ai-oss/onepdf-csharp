@@ -530,6 +530,92 @@ public class EarlierSignatureLockTests
         Assert.Equal(0, broken.Length);
     }
 
+    // A new field that a lock covers is refused also when it holds no value, and when it has no name for the lock to list. The one
+    // signature field that the call itself makes stays allowed.
+    [Theory]
+    [InlineData(All, "Tx", "nameless", true)]
+    [InlineData(All, "Tx", "nameless-nowidget", true)]
+    [InlineData(All, "Sig", "nameless", true)]
+    [InlineData(All, "Sig", "nameless-nowidget", true)]
+    [InlineData(All, "Sig", "named", true)]
+    [InlineData(All, "Tx", "named", true)]
+    [InlineData(All, "Tx", "group", true)]
+    [InlineData(ExcludeOther, "Tx", "nameless", true)]
+    [InlineData(ExcludeOther, "Tx", "nameless-nowidget", true)]
+    [InlineData(ExcludeOther, "Sig", "nameless", true)]
+    [InlineData(ExcludeOther, "Sig", "nameless-nowidget", true)]
+    [InlineData(ExcludeOther, "Sig", "named", true)]
+    [InlineData(ExcludeOther, "Tx", "named", true)]
+    [InlineData(ExcludeOther, "Tx", "group", true)]
+    [InlineData(IncludeName, "Tx", "nameless", false)]
+    [InlineData(IncludeName, "Sig", "nameless", false)]
+    [InlineData("", "Tx", "nameless", false)]
+    [InlineData("", "Sig", "nameless", false)]
+    public void ANewFieldThatALockCoversIsRefused(string lockEntry, string type, string shape, bool refused)
+    {
+        byte[] signed = Signed(lockEntry);
+        foreach (string action in (string[])["nothing", "sign-new", "placeholder"])
+        {
+            using PdfDocument doc = Editable(signed);
+            AddField(doc, type, shape);
+            using var output = new MemoryStream();
+            if (refused)
+            {
+                Assert.Throws<PdfSigningException>(() => Do(doc, action, output, breaking: false));
+                Assert.Equal(0, output.Length);
+            }
+            else
+            {
+                Do(doc, action, output, breaking: false);
+                Assert.True(output.Length > signed.Length);
+            }
+        }
+    }
+
+    private static void AddField(PdfDocument doc, string type, string shape)
+    {
+        var field = new PdfDictionary();
+        field.SetEntry("FT", new PdfName(type));
+        if (shape is "named" or "group")
+        {
+            field.SetEntry("T", PdfString.FromText("Added"));
+        }
+
+        bool widget = shape is "named" or "nameless" or "group";
+        if (widget)
+        {
+            var rectangle = new PdfArray();
+            for (int i = 0; i < 4; i++)
+            {
+                rectangle.Append(new PdfInteger(0));
+            }
+
+            field.SetEntry("Type", new PdfName("Annot"));
+            field.SetEntry("Subtype", new PdfName("Widget"));
+            field.SetEntry("Rect", rectangle);
+            field.SetEntry("F", new PdfInteger(132));
+        }
+
+        PdfReference added = doc.AddObject(field);
+        PdfReference listed = added;
+        if (shape == "group")
+        {
+            var group = new PdfDictionary();
+            group.SetEntry("T", PdfString.FromText("Group"));
+            listed = doc.AddObject(group);
+            field.SetEntry("Parent", listed);
+            var kids = new PdfArray();
+            kids.Append(added);
+            group.SetEntry("Kids", kids);
+        }
+
+        doc.Catalog.GetDictionary("AcroForm")!.GetArray("Fields")!.Append(listed);
+        if (widget)
+        {
+            doc.Pages[0].Dictionary.GetArray("Annots")!.Append(added);
+        }
+    }
+
     [Theory]
     [InlineData("save")]
     [InlineData("sign")]
