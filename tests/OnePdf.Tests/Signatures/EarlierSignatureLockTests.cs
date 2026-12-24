@@ -14,6 +14,7 @@ public class EarlierSignatureLockTests
     private const bool NewFieldsForbidden = true;
 
     private const string All1 = "/Lock << /Type /SigFieldLock /Action /All /P 1 >>";
+    private const string IncludeName1 = "/Lock << /Type /SigFieldLock /Action /Include /Fields [(Name)] /P 1 >>";
     private const string All = "/Lock << /Type /SigFieldLock /Action /All >>";
     private const string IncludeName = "/Lock << /Type /SigFieldLock /Action /Include /Fields [(Name)] >>";
     private const string ExcludeOther = "/Lock << /Type /SigFieldLock /Action /Exclude /Fields [(Other)] >>";
@@ -21,10 +22,18 @@ public class EarlierSignatureLockTests
     private const string IncludeName2 = "/Lock << /Type /SigFieldLock /Action /Include /Fields [(Name)] /P 2 >>";
     private const string IncludeName3 = "/Lock << /Type /SigFieldLock /Action /Include /Fields [(Name)] /P 3 >>";
 
-    private static byte[] Signed(string lockEntry, int? certify = null)
+    private static byte[] Signed(string lockEntry, int? certify = null, bool permissions = true)
     {
         var options = new SignedPdf.Options { ExtraFieldEntries = lockEntry, CertifyLevel = certify };
-        byte[] file = SignedPdf.SignWith(SignedPdf.BaseFile(options, out _), TestPki.Shared.RsaSigner, new CmsSpec());
+        byte[] unsigned = SignedPdf.BaseFile(options, out _);
+        if (!permissions)
+        {
+            // The certification is then declared by the signature alone, so a later signature does not see it.
+            int at = unsigned.AsSpan().IndexOf("/Perms"u8);
+            "/Perm_"u8.CopyTo(unsigned.AsSpan(at));
+        }
+
+        byte[] file = SignedPdf.SignWith(unsigned, TestPki.Shared.RsaSigner, new CmsSpec());
         Assert.True(SignedPdf.VerifyOne(file, Trust).IsValid);
         return file;
     }
@@ -131,6 +140,93 @@ public class EarlierSignatureLockTests
     [InlineData(3, "markup", false)]
     [InlineData(3, "rotate", true)]
     public void TheLevelOfACertificationDecides(int level, string action, bool refused) => Check(Signed(string.Empty, level), action, refused, limited: true);
+
+    // Only the newest signature that still counts is compared, so it has to see what the older ones and the certification forbid.
+    [Theory]
+    [InlineData(IncludeName, null, "sign", "fill-name", true)]
+    [InlineData(IncludeName, null, "sign", "fill-other", false)]
+    [InlineData("", 2, "sign", "markup", true)]
+    [InlineData("", 2, "sign", "rotate", true)]
+    [InlineData("", 2, "sign", "fill-other", false)]
+    [InlineData("", 2, "sign-unlisted", "markup", true)]
+    [InlineData("", 2, "sign-unlisted", "rotate", true)]
+    [InlineData(IncludeName1, null, "timestamp", "fill-name", true)]
+    [InlineData(IncludeName1, null, "timestamp", "fill-other", true)]
+    [InlineData(IncludeName1, null, "timestamp", "markup", true)]
+    [InlineData(IncludeName, null, "sign-lock-other", "fill-name", true)]
+    [InlineData(IncludeName, null, "sign-lock-other", "fill-other", true)]
+    [InlineData(IncludeName, null, "sign-damaged", "fill-name", true)]
+    [InlineData("", 2, "sign-damaged", "rotate", true)]
+    [InlineData(IncludeName, null, "sign-damaged", "fill-other", false)]
+    public void ANewerSignatureDoesNotHideAnOlderProtection(string lockEntry, int? certify, string newer, string action, bool refused)
+    {
+        byte[] first = Signed(lockEntry, certify, permissions: newer != "sign-unlisted");
+        using var second = new MemoryStream();
+        using (PdfDocument doc = Editable(first))
+        {
+            if (newer == "timestamp")
+            {
+                doc.AddDocumentTimestamp(second, new TestTsa().Callback);
+            }
+            else
+            {
+                var options = new PdfSigningOptions
+                {
+                    FieldName = "Newer",
+                    FieldLock = newer == "sign-lock-other" ? new PdfSignatureLock(PdfLockAction.Include, ["Other"], null) : null,
+                };
+                doc.Sign(second, Credential(TestPki.Shared.EcSigner), options);
+            }
+        }
+
+        byte[] signed = second.ToArray();
+        if (newer == "sign-damaged")
+        {
+            // A byte of the newer signature itself, so that it no longer verifies and says nothing about later updates.
+            int hex = signed.AsSpan().LastIndexOf("/Contents<"u8) + "/Contents<".Length;
+            int end = hex + signed.AsSpan(hex).IndexOf((byte)'>');
+            while (signed[end - 1] == (byte)'0')
+            {
+                end--;
+            }
+
+            signed[end - 8] = signed[end - 8] == (byte)'1' ? (byte)'2' : (byte)'1';
+            using PdfDocument damaged = PdfDocument.Open(signed);
+            PdfSignatureVerification newest = damaged.VerifySignatures(Trust).Signatures.First(static s => s.Signature.FieldName == "Newer");
+            Assert.False(newest.IsValid);
+        }
+
+        using var output = new MemoryStream();
+        using (PdfDocument doc = Editable(signed))
+        {
+            if (refused)
+            {
+                PdfSigningException e = Assert.Throws<PdfSigningException>(() => Do(doc, action, output, breaking: false));
+                Assert.Equal(PdfSigningError.CertificationForbidsChanges, e.Reason);
+                Assert.Equal(0, output.Length);
+            }
+            else
+            {
+                Do(doc, action, output, breaking: false);
+                Assert.True(output.Length > signed.Length);
+            }
+        }
+    }
+
+    [Fact]
+    public void AWidgetMovedToAnotherPageIsNotTakenForRemoved()
+    {
+        byte[] signed = Signed(All);
+        using var output = new MemoryStream();
+        using (PdfDocument doc = Editable(signed))
+        {
+            doc.InsertBlankPage(1, 200, 200);
+            doc.MovePage(1, 0);
+            doc.SaveIncremental(output);
+        }
+
+        Assert.True(output.Length > signed.Length);
+    }
 
     private static void Check(byte[] signed, string action, bool refused, bool limited)
     {

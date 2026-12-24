@@ -51,40 +51,108 @@ public partial class PdfDocument
             }
         }
 
-        if (original.CertificationLevelOf(signatures) is { } certified && certified < (level ?? 4))
+        int? certification = original.CertificationLevelOf(signatures);
+        if (certification is { } certified && certified < (level ?? 4))
         {
             level = certified;
             rule = $"the certification (DocMDP /P {certified})";
         }
 
-        // Without a certification or a lock nothing is refused, so the signatures need not be checked.
-        Verdict[] verdicts = level is null && locks.Count == 0 ? [] : Judge(original, ct);
-        return _earlier = new EarlierSignatures(level, rule, locks, verdicts);
+        EarlierSignature[] found =
+        [
+            .. signatures.Select(s => new EarlierSignature(
+                KeyOf(s),
+                s.FieldName ?? string.Empty,
+                s.Range.Status == PdfByteRangeStatus.Valid ? s.CoveredRevision : -1,
+                s.CertificationLevel is not null)),
+        ];
+        return _earlier = new EarlierSignatures(level, rule, locks, found, certification);
     }
 
-    private static Verdict[] Judge(PdfDocument document, CancellationToken ct) =>
-    [
-        .. document.VerifySignatures(null, ct).Signatures.Select(static v => new Verdict(
-            string.Join(' ', v.Signature.ByteRange ?? []),
-            v.Signature.FieldName ?? string.Empty,
-            [.. v.Changes.Where(static c => !c.Allowed && !c.IsUncheckedVisibleContent)])),
-    ];
+    private static string KeyOf(PdfSignature s) => string.Join(' ', s.ByteRange ?? []) + "/" + (s.FieldName ?? string.Empty);
+
+    private static PdfSignature? Find(IReadOnlyList<PdfSignature> signatures, EarlierSignature wanted) =>
+        signatures.FirstOrDefault(s => KeyOf(s) == wanted.Key);
+
+    // What the check says about one signature, without any trust in certificates.
+    private static Verdict Judge(PdfSignature signature, CancellationToken ct)
+    {
+        PdfSignatureVerification v = signature.Verify(null, ct);
+        return new Verdict(
+            IsIntact(v),
+            v.Coverage is PdfSignatureCoverage.WholeDocument or PdfSignatureCoverage.EarlierRevisionAllowedChanges,
+            v.HasOnlyUncheckedVisibleContent,
+            [.. v.Changes.Where(static c => !c.Allowed && !c.IsUncheckedVisibleContent)]);
+    }
+
+    private static bool IsIntact(PdfSignatureVerification v) => v.Integrity == PdfCheckStatus.Valid && v.SignatureCheck == PdfCheckStatus.Valid;
+
+    // The signatures whose verdicts decide about an update. Comparing revisions is the costly part of a check, and it is done for
+    // every signature separately. A newer signature is compared under every earlier lock and the certification, so the newest one
+    // that still counts before the update answers for the older ones.
+    private static List<EarlierSignature> Deciding(EarlierSignatures earlier, UpdateCheck check, CancellationToken ct)
+    {
+        EarlierSignature[] newestFirst = [.. earlier.Signatures.Where(static s => s.Revision >= 0).OrderByDescending(static s => s.Revision)];
+        if (newestFirst.Length == 0)
+        {
+            return [];
+        }
+
+        EarlierSignature? chosen = null;
+        foreach (EarlierSignature s in newestFirst)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            // An acceptable result after the update means there was one before it, so the file need not be checked as it was.
+            if (s == newestFirst[0])
+            {
+                if (check.After(s, ct) is { Counts: true, Acceptable: true } || check.Before(s, ct).Counts)
+                {
+                    chosen = s;
+                    break;
+                }
+            }
+            else if (check.IsIntactBefore(s, ct) && check.Before(s, ct).Counts)
+            {
+                chosen = s;
+                break;
+            }
+        }
+
+        // When none counts, the newest still shows what an update adds to what is already refused.
+        chosen ??= newestFirst[0];
+        List<EarlierSignature> deciding = [chosen];
+
+        // A certification that the document permissions do not point at is known to its own signature only.
+        if (earlier.Certification is { } certified && certified < (check.LevelSeenBy(chosen) ?? 4))
+        {
+            deciding.AddRange(newestFirst.Where(s => s.Certifies && s != chosen));
+        }
+
+        return deciding;
+    }
 
     // Checks the update at the end of these bytes, and throws when a certification or a lock forbids it.
     private void RefuseForbiddenUpdate(EarlierSignatures earlier, ReadOnlyMemory<byte> updated, CancellationToken ct)
     {
-        using PdfDocument output = Create(new MemorySource(updated), _options with { AllowEditing = false, Strict = false });
-        Verdict[] now = Judge(output, ct);
-        foreach (Verdict before in earlier.Verdicts)
+        using var check = new UpdateCheck(this, earlier, updated);
+        foreach (EarlierSignature s in earlier.Signatures)
         {
-            Verdict? after = now.FirstOrDefault(v => v.ByteRange == before.ByteRange && v.Field == before.Field);
-            if (after is null)
+            if (Find(check.Signatures, s) is null)
             {
-                throw Forbidden($"This update removes the signature in field '{before.Field}' from a certified or locked document");
+                throw Forbidden($"This update removes the signature in field '{s.Field}' from a certified or locked document");
             }
+        }
+
+        foreach (EarlierSignature s in Deciding(earlier, check, ct))
+        {
+            Verdict after = check.After(s, ct);
 
             // Only what this update adds counts: the check may already refuse something in the file as it was.
-            PdfSignatureChange[] added = [.. after.Forbidden.Where(c => !before.Forbidden.Any(b => b.ObjectNumber == c.ObjectNumber && b.Description == c.Description))];
+            PdfSignatureChange[] added = after.Forbidden.Length == 0 ? [] :
+            [
+                .. after.Forbidden.Where(c => !check.Before(s, ct).Forbidden.Any(b => b.ObjectNumber == c.ObjectNumber && b.Description == c.Description)),
+            ];
             if (added.Length == 0)
             {
                 continue;
@@ -94,25 +162,23 @@ public partial class PdfDocument
             // other changes the check refuses on any signed file, and they are reported like those on an unlocked one.
             if (earlier.Level is not null)
             {
-                throw Forbidden($"This update is not allowed by {earlier.Rule}: the signature in field '{before.Field}' would not allow object {added[0].ObjectNumber}, {added[0].Description}");
+                throw Forbidden($"This update is not allowed by {earlier.Rule}: the signature in field '{s.Field}' would not allow object {added[0].ObjectNumber}, {added[0].Description}");
             }
 
             foreach (PdfSignatureChange change in added)
             {
-                if (LockedBy(earlier, output, change.ObjectNumber) is { } holder)
+                if (LockedBy(earlier, check.Output, change.ObjectNumber) is { } holder)
                 {
                     throw Forbidden($"This update is not allowed by the field lock of {holder}: object {change.ObjectNumber}, {change.Description}");
                 }
             }
 
             // A removed field or widget shows as a change of the form or the page that listed it.
-            using PdfDocument original = OpenPrefix(_source.Length);
-            if (RemovedUnderLock(earlier, original, output) is { } removed)
+            if (RemovedUnderLock(earlier, check.Original, check.Output) is { } removed)
             {
                 throw Forbidden($"This update is not allowed by the field lock of {removed.Holder}: it removes field '{removed.Field}' or a widget of it");
             }
         }
-
     }
 
     private static PdfSigningException Forbidden(string what) => new(PdfSigningError.CertificationForbidsChanges,
@@ -126,7 +192,7 @@ public partial class PdfDocument
             return null;
         }
 
-        if (output.GetObject(number) is PdfDictionary d && FieldNameOf(d) is { } name && LockHolder(earlier, name) is { } holder)
+        if (output.GetObject(number) is PdfDictionary d && d.GetName("Subtype") is null or "Widget" && FieldNameOf(d) is { } name && LockHolder(earlier, name) is { } holder)
         {
             return holder;
         }
@@ -179,10 +245,10 @@ public partial class PdfDocument
             }
         }
 
-        for (int i = 0; i < original.Pages.Count; i++)
+        var listed = new HashSet<int>();
+        for (int i = 0; i < output.Pages.Count; i++)
         {
-            var listed = new HashSet<int>();
-            if (i < output.Pages.Count && output.Pages[i].Dictionary.GetArray("Annots") is { } annots)
+            if (output.Pages[i].Dictionary.GetArray("Annots") is { } annots)
             {
                 for (int k = 0; k < annots.Count; k++)
                 {
@@ -192,7 +258,10 @@ public partial class PdfDocument
                     }
                 }
             }
+        }
 
+        for (int i = 0; i < original.Pages.Count; i++)
+        {
             if (original.Pages[i].Dictionary.GetArray("Annots") is not { } before)
             {
                 continue;
@@ -269,12 +338,73 @@ public partial class PdfDocument
 
     private static string NameParts(string name) => string.Join('.', name.Split('.', StringSplitOptions.RemoveEmptyEntries));
 
-    // What the check forbids for one signature; the byte range tells signatures apart across revisions.
-    private sealed record Verdict(string ByteRange, string Field, IReadOnlyList<PdfSignatureChange> Forbidden);
-
-    private sealed record EarlierSignatures(int? Level, string Rule, IReadOnlyList<(PdfSignatureLock Lock, string Holder)> Locks, Verdict[] Verdicts)
+    private sealed record Verdict(bool Intact, bool Acceptable, bool OnlyUnchecked, PdfSignatureChange[] Forbidden)
     {
+        /// <summary>Whether this result can still get worse, so that the signature says something about an update.</summary>
+        public bool Counts => Intact && (Acceptable || OnlyUnchecked);
+    }
+
+    // A signature of the file as opened. The byte range and the field tell signatures apart across revisions; the revision it covers
+    // is -1 when the byte range is not valid.
+    private sealed record EarlierSignature(string Key, string Field, int Revision, bool Certifies);
+
+    private sealed record EarlierSignatures(int? Level, string Rule, IReadOnlyList<(PdfSignatureLock Lock, string Holder)> Locks,
+        IReadOnlyList<EarlierSignature> Signatures, int? Certification)
+    {
+        /// <summary>Results for the file as opened, filled as they are needed.</summary>
+        public Dictionary<string, Verdict> Known { get; } = [];
+
         /// <summary>Whether the document is certified or locked, so that an update can be refused.</summary>
         public bool Protects => Level is not null || Locks.Count > 0;
+    }
+
+    // One written update beside the file as it was, with what the check says about each, worked out only when asked for.
+    private sealed class UpdateCheck(PdfDocument document, EarlierSignatures earlier, ReadOnlyMemory<byte> updated) : IDisposable
+    {
+        private readonly Dictionary<string, Verdict> _after = [];
+        private PdfDocument? _original;
+        private PdfDocument? _output;
+        private IReadOnlyList<PdfSignature>? _signatures;
+
+        public PdfDocument Original => _original ??= document.OpenPrefix(document._source.Length);
+
+        public PdfDocument Output => _output ??= Create(new MemorySource(updated), document._options with { AllowEditing = false, Strict = false });
+
+        public IReadOnlyList<PdfSignature> Signatures => _signatures ??= Output.GetSignatures();
+
+        public Verdict After(EarlierSignature s, CancellationToken ct)
+        {
+            if (!_after.TryGetValue(s.Key, out Verdict? v))
+            {
+                _after[s.Key] = v = Find(Signatures, s) is { } found ? Judge(found, ct) : new Verdict(false, false, false, []);
+            }
+
+            return v;
+        }
+
+        public Verdict Before(EarlierSignature s, CancellationToken ct)
+        {
+            if (!earlier.Known.TryGetValue(s.Key, out Verdict? v))
+            {
+                earlier.Known[s.Key] = v = Find(Original.GetSignatures(), s) is { } found ? Judge(found, ct) : new Verdict(false, false, false, []);
+            }
+
+            return v;
+        }
+
+        // The signature alone, without the costly comparison of revisions.
+        public bool IsIntactBefore(EarlierSignature s, CancellationToken ct) =>
+            Find(Original.GetSignatures(), s) is { } found
+            && IsIntact(found.Verify(new PdfSignatureVerifyOptions { AnalyzeModifications = false }, ct));
+
+        public int? LevelSeenBy(EarlierSignature s) =>
+            (s.Revision >= 0 && s.Revision < Original.Revisions.Count ? ModificationAnalyzer.DocMdpLevel(Original.Revisions[s.Revision]) : null)
+            ?? Find(Original.GetSignatures(), s)?.CertificationLevel;
+
+        public void Dispose()
+        {
+            _output?.Dispose();
+            _original?.Dispose();
+        }
     }
 }
