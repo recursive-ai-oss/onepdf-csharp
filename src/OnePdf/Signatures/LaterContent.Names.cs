@@ -99,7 +99,7 @@ internal sealed partial class LaterContent
         public readonly FullName Root = new();
 
         // The objects a name was read from besides the fields: they have to be readable as written.
-        public required HashSet<int> Reads { get; init; }
+        public required HashSet<int> Reads { get; set; }
         public readonly Dictionary<(FullName, string), FullName> Children = [];
         public readonly Dictionary<(PdfRevision, int), Title> Titles = [];
         public readonly ValuesSet Any = new();
@@ -719,13 +719,13 @@ internal sealed partial class LaterContent
 
     private IEnumerable<(int Number, bool Unchecked)> SameNameFills(IReadOnlyList<PdfSignatureLock> locks, IReadOnlyList<HashSet<string>> lockNames)
     {
-        if (Reach(_signed, forNames: true) is not { } signed || Reach(_current, forNames: true) is not { } current)
+        if ((_signedFields ??= Reach(_signed, forNames: true)) is not { } signed || Reach(_current, forNames: true) is not { } current)
         {
             _cutShort = true;
             yield break;
         }
 
-        var names = new NameTable { Reads = _alsoRead };
+        NameTable names = _signedNames ??= new NameTable { Reads = _alsoRead };
         CollectSets(names, signed, current);
         if (_nodes < 0)
         {

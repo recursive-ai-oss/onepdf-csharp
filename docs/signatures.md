@@ -219,16 +219,25 @@ Flate-compressed form of up to 1 MiB decoded. Anything the check doesn't know co
   only what ordinary form tools write (text, paths and colours, no images or other objects) and must stay in the field's box. A later
   update may correct the value again.
 - **Fields with the same full name** are one field and are judged together: filling one is allowed only if each of them may be
-  filled, and a lock on the name covers all of them. Names are compared part by part, so `total.` is `total`.
+  filled, and a lock on the name covers all of them. Names are compared part by part, so `total.` is `total`. An update that adds a
+  field under the full name of a field that is already there is not allowed, whatever the new field holds. A mapping name (`/TM`) counts as a name, and adding, changing or removing that of an existing
+  field is not allowed. The result is unknown when an added field has a name that is not a well-formed, printable text string, is
+  not linked to its parent and kids by references, or has a reference that leads nowhere.
 - **Check boxes and radio buttons:** any change to the value or state (`/V`, `/AS`) after signing couldn't be checked.
 - **Changing a value that was already there**, or an appearance without the value, couldn't be checked.
-- **Not allowed:** changing a read-only field, a push button's appearance, or an unsigned signature field's appearance.
+- **Not allowed:** changing a read-only field, a push button's appearance, or an unsigned signature field's appearance. A field
+  below a read-only field or a push button is one, whatever its own entries say.
 - **The form itself:** `/SigFlags` may gain bits and `/DR` may gain resources, unless something signed uses the new name without
   bringing it along. A changed `/DA`, `/Q` or existing `/DR` entry makes the result not valid. Setting `/NeedAppearances` to false is allowed;
   setting it to true, or adding a `/DA` or `/Q`, is allowed only if the signed form has no fields other than signature fields. Some
   form libraries set `/NeedAppearances` by default: turn that off when filling a signed file.
 - Entries removed, replaced or reordered in a page's `/Annots` or the form's `/Fields` are refused, apart from removing entries that
   showed nothing where the level allows it.
+
+**Added objects** have to be accounted for: each object that an update adds must be reached, in that update, through the entries
+that an understood change brings with it (information, metadata, validation data, form fields, annotations, signatures and
+appearances with their resources). Otherwise the result is unknown. An empty form and a leftover cross-reference stream that
+nothing names, as some writers leave behind, are accepted.
 
 New objects take the category of the changed object that refers to them. Each `PdfSignatureChange` has the object number, a
 `PdfChangeCategory` (`FormFieldValue`, `NewSignature`, `Annotation`, `PageContent`, `ValidationData`, `Other`), whether it is allowed,

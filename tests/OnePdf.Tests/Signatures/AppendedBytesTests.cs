@@ -39,6 +39,10 @@ public class AppendedBytesTests
 
     private static (int, string) Note(string body = "<< /Note (x) >>") => (50, $"50 0 obj\n{body}\nendobj\n");
 
+    // A catalog that holds object 'number' as validation data: an added object has to be accounted for by something.
+    private static (int, string) Holding(int number = 50, string entry = "", int generation = 0) => (1,
+        $"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R /DSS {(entry.Length > 0 ? entry : $"{number} {generation} R")} >>\nendobj\n");
+
     private static PdfSignatureVerification Refused(byte[] file, string why)
     {
         PdfSignatureVerification v = SignedPdf.VerifyOne(file);
@@ -71,12 +75,12 @@ public class AppendedBytesTests
 
     [Theory]
     [InlineData("<< /Ref 40 0 R >>", "<< /Ref 40 1 R >>")]
-    [InlineData("[[<< /Ref 1 0 R >>]]", "[[<< /Ref 1 1 R >>]]")]
+    [InlineData("<< /A [[<< /Ref 1 0 R >>]] >>", "<< /A [[<< /Ref 1 1 R >>]] >>")]
     [InlineData("<< /Ref 77 3 R >>", "<< /Ref 50 1 R >>")]
     public void AReferenceThatNamesAnotherGeneration(string accepted, string refused)
     {
         byte[] signed = SignedWith("<< /Note (a) >>");
-        Accepted(Update(signed, [Note(accepted)]));
+        Accepted(Update(signed, [Holding(), Note(accepted)]));
         Refused(Update(signed, [Note(refused)]), "names another generation number");
     }
 
@@ -97,7 +101,7 @@ public class AppendedBytesTests
     [InlineData("<< /Later 60 1 R >>", 1, "under a generation number that readers may not match")]
     public void ANumberBroughtIntoUse(string signedBody, int generation, string? refused)
     {
-        byte[] file = Update(SignedWith(signedBody), [Object(60, generation, "<< /Note (x) >>")]);
+        byte[] file = Update(SignedWith(signedBody), [Holding(60, generation: generation), Object(60, generation, "<< /Note (x) >>")]);
         if (refused is null)
         {
             Accepted(file);
@@ -140,7 +144,7 @@ public class AppendedBytesTests
     public void ANumberIsAtMost32Bytes()
     {
         static string Padded(int length) => new string('0', length - 1) + "1";
-        Accepted(Update(Signed(), [Note($"<< /A {Padded(32)} >>")]));
+        Accepted(Update(Signed(), [Holding(), Note($"<< /A {Padded(32)} >>")]));
         Refused(Update(Signed(), [Note($"<< /A {Padded(33)} >>")]), "longer than 32 bytes");
         Refused(Update(Signed(), [(50, $"{Padded(31)}50 0 obj\n<< >>\nendobj\n")]), "longer than 32 bytes");
         Refused(Update(Signed(), [Note()], trailer: $" /A {Padded(33)}"), "longer than 32 bytes");
@@ -186,7 +190,7 @@ public class AppendedBytesTests
     [InlineData('\0', true)]
     public void PaddingAtTheEndUpToTheWindowReadersSearch(char unit, bool afterAnUpdate)
     {
-        byte[] file = afterAnUpdate ? Update(Signed(), [Note()]) : Signed();
+        byte[] file = afterAnUpdate ? Update(Signed(), [Holding(), Note()]) : Signed();
         int tail = file.Length - file.AsSpan().LastIndexOf("startxref"u8);
         Accepted(Raw(file, new string(unit, 1024 - tail)));
         Refused(Raw(file, new string(unit, 1025 - tail)), "padding");
@@ -198,7 +202,7 @@ public class AppendedBytesTests
     [InlineData(0)]
     [InlineData(1)]
     public void AnIdenticalSecondCopyOfAnObject(int listedCopy) =>
-        Accepted(Update(Signed(), [Note(Copied), Note(Copied)], listed: 1, skip: listedCopy));
+        Accepted(Update(Signed(), [Note(Copied), Note(Copied)], listed: 1, skip: listedCopy, trailer: " /Info 50 0 R"));
 
     [Theory]
     [InlineData(0, "<< /Note (y) >>", 1, "defined twice")]
@@ -212,7 +216,7 @@ public class AppendedBytesTests
     [InlineData("<< /A 1 /A 1 >>")]
     [InlineData("<< /A [1 0 R]\n/A  [1 0 R] >>")]
     [InlineData("<< /A null /B 2 /A null >>")]
-    public void AnEntryWrittenTwiceWithTheSameBytes(string body) => Accepted(Update(Signed(), [Note(body)]));
+    public void AnEntryWrittenTwiceWithTheSameBytes(string body) => Accepted(Update(Signed(), [Holding(), Note(body)]));
 
     [Theory]
     [InlineData("<< /A 1 /A 01 >>")]
@@ -227,9 +231,9 @@ public class AppendedBytesTests
     [InlineData("<< /Prop_Build << /App << /Name /Signer\u00a9 >> >> /Cl\u00e9 1 >>")]
     public void ANewObjectWithNamesOutsideAscii(string body)
     {
-        byte[] file = Update(Signed(), [Note(body)]);
+        byte[] file = Update(Signed(), [Holding(), Note(body)]);
         Accepted(file);
-        Accepted(InObjectStream(Signed(), body));
+        Accepted(InObjectStream(Signed(), body, held: true));
     }
 
     [Fact]
@@ -341,13 +345,19 @@ public class AppendedBytesTests
     public void AnObjectInAnObjectStreamThatIsOnlyAReference() => Refused(InObjectStream(Signed(), "1 0 R"), "only a reference");
 
     // Object 51 holding the body, in an object stream (50) that a cross-reference stream (52) lists.
-    private static byte[] InObjectStream(byte[] file, string body)
+    private static byte[] InObjectStream(byte[] file, string body, bool held = false)
     {
         string header = "51 0 ";
         string data = header + body;
         var sb = new StringBuilder("\n");
         long holder = file.Length + sb.Length;
         sb.Append($"50 0 obj\n<< /Type /ObjStm /N 1 /First {header.Length} /Length {data.Length} >>\nstream\n{data}\nendstream\nendobj\n");
+        long catalog = file.Length + sb.Length;
+        if (held)
+        {
+            sb.Append(Holding(51).Item2);
+        }
+
         long xref = file.Length + sb.Length;
         var entries = new StringBuilder();
         foreach ((int type, long second, int third) in new[] { (1, holder, 0), (2, 50L, 0), (1, xref, 0) })
@@ -361,7 +371,20 @@ public class AppendedBytesTests
             entries.Append((char)(third >> 8)).Append((char)(third & 255));
         }
 
-        sb.Append($"52 0 obj\n<< /Type /XRef /W [1 4 2] /Index [50 3] /Size 100 /Root 1 0 R /Prev {SignedPdf.LastStartXref(file)} /Length {entries.Length} >>\nstream\n{entries}\nendstream\nendobj\nstartxref\n{xref}\n%%EOF\n");
+        string index = "50 3";
+        if (held)
+        {
+            index += " 1 1";
+            entries.Append((char)1);
+            for (int shift = 24; shift >= 0; shift -= 8)
+            {
+                entries.Append((char)((catalog >> shift) & 255));
+            }
+
+            entries.Append('\0').Append('\0');
+        }
+
+        sb.Append($"52 0 obj\n<< /Type /XRef /W [1 4 2] /Index [{index}] /Size 100 /Root 1 0 R /Prev {SignedPdf.LastStartXref(file)} /Length {entries.Length} >>\nstream\n{entries}\nendstream\nendobj\nstartxref\n{xref}\n%%EOF\n");
         return Raw(file, sb.ToString());
     }
 
@@ -379,7 +402,7 @@ public class AppendedBytesTests
     [Fact]
     public void AProducerCommentAndAnIndirectLengthAreAccountedFor()
     {
-        byte[] file = Update(Signed(), [(50, "50 0 obj\n<< /Length 51 0 R >>\nstream\nabc\nendstream\nendobj\n"), (51, "51 0 obj\n3\nendobj\n")],
+        byte[] file = Update(Signed(), [Holding(entry: "<< /Certs [50 0 R] >>"), (50, "50 0 obj\n<< /Length 51 0 R >>\nstream\nabc\nendstream\nendobj\n"), (51, "51 0 obj\n3\nendobj\n")],
             beforeStartXref: "%iText-7.2.5\n");
         PdfSignatureVerification v = SignedPdf.VerifyOne(file);
         Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, v.Coverage);

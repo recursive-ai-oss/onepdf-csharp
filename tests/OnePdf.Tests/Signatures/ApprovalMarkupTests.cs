@@ -119,7 +119,7 @@ public class ApprovalMarkupTests
                 [41] = "<< /Type /DSS /Certs [] >>",
             }, 42),
             "document time-stamp" => SignedPdf.AppendDocumentTimestamp(file, DateTimeOffset.UtcNow,
-                new Dictionary<int, string> { [3] = Page(widgets + " 40 0 R 13 0 R"), [41] = "<< >>" }), // keeps /Size above object 40
+                new Dictionary<int, string> { [3] = Page(widgets + " 40 0 R 13 0 R"), [40] = markup }), // keeps /Size above object 40
             "second signature" => SignedPdf.Sign(
                 SignedPdf.Append(file, new Dictionary<int, string>
                 {

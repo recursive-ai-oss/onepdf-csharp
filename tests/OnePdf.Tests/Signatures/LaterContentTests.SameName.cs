@@ -101,12 +101,12 @@ public partial class LaterContentTests
     }
 
     [Theory]
-    [InlineData("/Ff 1", "Refused")]
-    [InlineData("/V (1)", "Unchecked")]
-    public void ANewFieldThatTakesANameWithAValueIsJudged(string held, string expected)
+    [InlineData("/Ff 1")]
+    [InlineData("/V (1)")]
+    public void ANewFieldThatTakesANameWithAValueIsNotAllowed(string held)
     {
         byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 9 0 R")), (9, Named("total", held)));
-        Expect(Enum.Parse<Verdict>(expected),
+        Expect(Verdict.Refused,
             Update(file, (3, Page("4 0 R 9 0 R 40 0 R")), (5, Form("4 0 R 9 0 R 40 0 R")), (40, Named("total", "/V (999)"))));
     }
 

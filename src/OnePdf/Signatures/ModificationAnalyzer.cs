@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Linq;
 
 namespace OnePdf.Internal;
@@ -247,6 +247,16 @@ internal static class ModificationAnalyzer
             gaveUp.Add(ListsTooLong);
         }
 
+        try
+        {
+            RefuseTakenNames(new LaterContent(doc, signed, newest, revs, options, checks, ct), r, revs, changes, alsoRead, gaveUp);
+            AccountForAddedObjects(new AddedObjects(doc, revs, ct), r, changes, gaveUp);
+        }
+        catch (PdfException e) when (e is not PdfSourceChangedException)
+        {
+            gaveUp.Add(e.Message);
+        }
+
         if (prefix is not null)
         {
             try
@@ -282,6 +292,58 @@ internal static class ModificationAnalyzer
         v.Coverage = changes.Exists(static c => !c.Allowed) ? PdfSignatureCoverage.EarlierRevisionDisallowedChanges
             : gaveUp.Count > 0 ? PdfSignatureCoverage.Unknown
             : PdfSignatureCoverage.EarlierRevisionAllowedChanges;
+    }
+
+    // An object that an update adds and that no understood change accounts for leaves the result open.
+    private static void AccountForAddedObjects(AddedObjects added, int r, List<PdfSignatureChange> changes, List<string> gaveUp)
+    {
+        var emptyForms = new HashSet<int>();
+        if (added.FirstUnaccounted(r, emptyForms) is >= 0 and var number)
+        {
+            gaveUp.Add("an object was added that no change the check understands accounts for (object " + number + ")");
+        }
+
+        for (int i = 0; i < changes.Count && emptyForms.Count > 0; i++)
+        {
+            if (changes[i].Allowed && emptyForms.Contains(changes[i].ObjectNumber))
+            {
+                changes[i] = changes[i] with { Description = "new object: an empty form that nothing refers to" };
+            }
+        }
+    }
+
+    private static void RefuseTakenNames(LaterContent later, int r, IReadOnlyList<PdfRevision> revs,
+        List<PdfSignatureChange> changes, HashSet<int> alsoRead, List<string> gaveUp)
+    {
+        (IReadOnlyCollection<int> taken, IReadOnlyCollection<int> remapped, string? unclear) = later.TakenNames(r + 1, revs.Count - 1);
+        if (unclear is not null)
+        {
+            gaveUp.Add(unclear);
+        }
+
+        alsoRead.UnionWith(later.AlsoRead);
+        if (later.Unfinished is { } unfinished && !gaveUp.Contains(unfinished))
+        {
+            gaveUp.Add(unfinished);
+        }
+
+        var index = new Dictionary<int, int>();
+        for (int i = 0; i < changes.Count; i++)
+        {
+            index.TryAdd(changes[i].ObjectNumber, i);
+        }
+
+        Report(taken, "a field was added under the name of another field");
+        Report(remapped, "the mapping name of a field was added, changed or removed");
+
+        void Report(IReadOnlyCollection<int> numbers, string why)
+        {
+            foreach (int number in numbers)
+            {
+                int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
+                Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, why);
+            }
+        }
     }
 
     // Added objects are first judged by the shape of the change that brought them. Where an added annotation that is no widget,
@@ -1222,7 +1284,7 @@ internal static class ModificationAnalyzer
         /// The entries of a signed field or widget that may differ: none when it is locked; otherwise the filled value and its
         /// appearance from level 2, the annotation's own entries from level 3, and what signing an empty signature field sets.
         /// </summary>
-        public HashSet<string> FreeFieldKeys(PdfDictionary signed, PdfDictionary current, int number)
+        public HashSet<string> FreeFieldKeys(PdfDictionary signed, PdfDictionary current, int number, LaterContent.FieldKind kind)
         {
             var free = new HashSet<string>();
             if (FieldName(signed) is { } name && IsLocked(name))
@@ -1240,7 +1302,7 @@ internal static class ModificationAnalyzer
                 free.UnionWith(AnnotKeys);
             }
 
-            if (FieldType(signed) != "Sig")
+            if (!kind.AnySignature)
             {
                 return free;
             }
@@ -1254,10 +1316,10 @@ internal static class ModificationAnalyzer
 
             Current = number;
             if (_newest.Resolve(current.GetRaw("V")) is PdfDictionary v && IsSignatureDictionary(v)
-                && (_level >= 2 || (v.GetName("Type") == "DocTimeStamp" && IsTimestampUpdate())))
+                && (_level >= 2 || (kind.OnlySignature && v.GetName("Type") == "DocTimeStamp" && IsTimestampUpdate())))
             {
                 free.UnionWith(FillKeys);
-                if (!signed.ContainsKey("Lock"))
+                if (kind.OnlySignature && !signed.ContainsKey("Lock"))
                 {
                     free.Add("Lock");
                 }

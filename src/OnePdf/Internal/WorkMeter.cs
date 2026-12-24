@@ -31,6 +31,9 @@ internal sealed class WorkMeter : IDisposable
 
     public bool Exhausted => Used > _budget;
 
+    /// <summary>What the meter in force on this thread has counted, or 0 without one.</summary>
+    public static long UsedSoFar => _current?.Used ?? 0;
+
     public static void Charge(long bytes)
     {
         if (_current is { } meter)

@@ -564,8 +564,9 @@ internal sealed class SignedContentComparer
         HashSet<string> soft = [];
         if (field)
         {
-            free = _judge.FreeFieldKeys(a, b, item.Number);
-            soft = _later.RestrictField(free, a, b, item.Number, ModificationAnalyzer.FillKeys, ModificationAnalyzer.AnnotKeys);
+            LaterContent.FieldKind kind = _later.KindOf(a);
+            free = _judge.FreeFieldKeys(a, b, item.Number, kind);
+            soft = _later.RestrictField(free, kind, a, b, item.Number, ModificationAnalyzer.FillKeys, ModificationAnalyzer.AnnotKeys);
             _valueChanged |= _later.HoldsAnotherValue(a, b) || _later.SetsValueEntry(a, b);
         }
 

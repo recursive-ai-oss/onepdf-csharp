@@ -146,7 +146,7 @@ public partial class LaterContentTests
             entries.Append('\0').Append('\0');
         }
 
-        text.Append(CultureInfo.InvariantCulture, $"52 0 obj\n<< /Type /XRef /W [1 4 2] /Index [50 3] /Size 100 /Root 1 0 R /Prev {SignedPdf.LastStartXref(file)} /Length {entries.Length} >>\nstream\n{entries}\nendstream\nendobj\nstartxref\n{xref}\n%%EOF\n");
+        text.Append(CultureInfo.InvariantCulture, $"52 0 obj\n<< /Type /XRef /W [1 4 2] /Index [50 3] /Size 100 /Root 1 0 R /Info 51 0 R /Prev {SignedPdf.LastStartXref(file)} /Length {entries.Length} >>\nstream\n{entries}\nendstream\nendobj\nstartxref\n{xref}\n%%EOF\n");
         ExpectUnknownOrNot(unknown, [.. file, .. Encoding.Latin1.GetBytes(text.ToString())]);
     }
 }

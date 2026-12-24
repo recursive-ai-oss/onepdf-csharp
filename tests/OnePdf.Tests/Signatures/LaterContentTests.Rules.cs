@@ -241,7 +241,7 @@ public partial class LaterContentTests
     [InlineData("/Font << /G 42 0 R >>", "G", "/Type3", false)]
     public void TheFontOfAFill(string resources, string name, string type, bool accepted) => Expect(accepted ? Verdict.Accepted : Verdict.Unchecked,
         Fill(Signed(), Filled("[0 0 90 20]", content: $"BT /{name} 10 Tf (a) Tj ET", resources: resources),
-            (42, $"<< /Type /Font /Subtype {type} /BaseFont /Helvetica >>")));
+            [.. OnlyIfNamed(resources, (42, $"<< /Type /Font /Subtype {type} /BaseFont /Helvetica >>"))]));
 
     [Theory]
     [InlineData("", true)]

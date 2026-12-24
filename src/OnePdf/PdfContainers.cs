@@ -18,6 +18,11 @@ public sealed class PdfDictionary : PdfObject
     private Dictionary<string, int>? _index;
     private PdfResolver? _resolver;
 
+    // The dictionary was written with /Kids or /Parent null, which reads as no entry.
+    internal bool WrittenNullKids { get; set; }
+
+    internal bool WrittenNullParent { get; set; }
+
     internal PdfDictionary(PdfResolver? resolver) => _resolver = resolver;
 
     /// <summary>
