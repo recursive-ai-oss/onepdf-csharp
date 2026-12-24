@@ -54,6 +54,9 @@ public sealed class PdfLimitException : PdfException
 
     /// <summary>Creates an exception with a message and an inner exception.</summary>
     public PdfLimitException(string message, Exception? innerException) : base(message, innerException) { }
+
+    // The object is over the limit by itself, so reading it again cannot succeed.
+    internal bool PerObject { get; init; }
 }
 
 /// <summary>The file or stream changed after the document was opened, so positions recorded at open are no longer valid.</summary>

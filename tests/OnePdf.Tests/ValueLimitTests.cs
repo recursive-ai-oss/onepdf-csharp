@@ -1,0 +1,226 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+using OnePdf.Tests.Signatures;
+
+namespace OnePdf.Tests;
+
+/// <summary>The bounds on the number of values one object holds and on the number held in memory at the same time.</summary>
+public class ValueLimitTests
+{
+    private const int PerObject = 1 << 20;
+
+    private static PdfOpenOptions Limited(int perObject = PerObject, long held = 1L << 22, bool editing = false) =>
+        new() { Limits = new PdfLimits { MaxValuesPerObject = perObject, MaxValues = held }, AllowEditing = editing };
+
+    // Object 4 stands directly in the file.
+    private static byte[] WithObject4(string body, string catalog = "")
+    {
+        var b = new PdfBuilder();
+        b.Obj(1, $"<< /Type /Catalog /Pages 2 0 R {catalog} >>");
+        b.Obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        b.Obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>");
+        b.Obj(4, body);
+        long x = b.XrefTable(5);
+        b.Trailer("/Size 5 /Root 1 0 R", x);
+        return b.ToArray();
+    }
+
+    // Objects 10 onwards are members of one compressed object stream each.
+    private static byte[] Packed(int count, Func<int, string> body, string catalog)
+    {
+        var b = new PdfBuilder("1.7");
+        b.Obj(1, $"<< /Type /Catalog /Pages 2 0 R {catalog} >>");
+        b.Obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        b.Obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>");
+        for (int i = 0; i < count; i++)
+        {
+            string head = $"{10 + i} 0 ";
+            b.Stream(10 + count + i, $"/Type /ObjStm /N 1 /First {head.Length} /Filter /FlateDecode", PdfBuilder.Deflate(Encoding.Latin1.GetBytes(head + body(i))));
+        }
+
+        int self = 10 + (2 * count);
+        long at = b.Position;
+        b.Offsets[self] = at;
+        var rows = new List<byte>();
+        for (int n = 0; n <= self; n++)
+        {
+            bool packed = n >= 10 && n < 10 + count;
+            long second = packed ? n + count : b.Offsets.GetValueOrDefault(n);
+            rows.Add((byte)(packed ? 2 : b.Offsets.ContainsKey(n) ? 1 : 0));
+            rows.AddRange([(byte)(second >> 24), (byte)(second >> 16), (byte)(second >> 8), (byte)second, 0, 0]);
+        }
+
+        b.Stream(self, $"/Type /XRef /Size {self + 1} /W [1 4 2] /Root 1 0 R", [.. rows]);
+        b.Write($"startxref\n{at}\n%%EOF\n");
+        return b.ToArray();
+    }
+
+    private static string Array(string unit, int count) => "[" + string.Concat(Enumerable.Repeat(unit + " ", count)) + "]";
+
+    private static void Over(Action read, string setting)
+    {
+        PdfLimitException e = Assert.Throws<PdfLimitException>(read);
+        Assert.Contains("PdfLimits." + setting + ")", e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[1 2 3 4 5 6 7 8 9 10]")]
+    [InlineData("<< /A 1 /B 2 /C 3 /D 4 /E 5 /F 6 /G 7 /H 8 /I 9 /J 10 >>")]
+    [InlineData("<< /A [<< /B 1 >> [2 3]] /C << /D null /E 4 0 R >> /F (x) >>")]
+    public void EveryElementAndEntryCountsOnce(string tenValues)
+    {
+        using (PdfDocument ok = PdfDocument.Open(WithObject4(tenValues), Limited(perObject: 10)))
+        {
+            Assert.NotNull(ok.GetObject(4));
+        }
+
+        using PdfDocument doc = PdfDocument.Open(WithObject4(tenValues), Limited(perObject: 9));
+        Over(() => doc.GetObject(4), "MaxValuesPerObject");
+        Over(() => doc.GetObject(4), "MaxValuesPerObject");
+        PdfDiagnostic d = Assert.Single(doc.Diagnostics, static d => d.Severity == PdfSeverity.Error);
+        Assert.Equal(4, d.ObjectNumber);
+        Assert.Contains("MaxValuesPerObject", d.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<<>>")]
+    [InlineData("[]")]
+    [InlineData("0")]
+    [InlineData("()")]
+    public void AHugeObjectIsRefusedBeforeItTakesMuchMemory(string unit)
+    {
+        byte[] file = Packed(1, _ => Array(unit, 8 << 20), "/X 10 0 R");
+        using PdfDocument doc = PdfDocument.Open(file);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Over(() => doc.GetObject(10), "MaxValuesPerObject");
+        long first = GC.GetAllocatedBytesForCurrentThread() - before;
+        Over(() => doc.GetObject(10), "MaxValuesPerObject");
+
+        // Read in full, the array alone takes several times this; the second request parses nothing.
+        Assert.InRange(first, 0, 400L << 20);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before - first, 0, 1 << 20);
+    }
+
+    [Fact]
+    public void UnrestrictedReadsEverything()
+    {
+        byte[] file = Packed(1, static _ => Array("0", PerObject + 1), "/X 10 0 R");
+        using PdfDocument doc = PdfDocument.Open(file, new PdfOpenOptions { Limits = PdfLimits.Unrestricted });
+        Assert.Equal(PerObject + 1, Assert.IsType<PdfArray>(doc.GetObject(10)).Count);
+
+        using PdfDocument limited = PdfDocument.Open(file);
+        Over(() => limited.GetObject(10), "MaxValuesPerObject");
+    }
+
+    [Fact]
+    public void ADamagedFileWithOneObjectOverTheLimitStillOpens()
+    {
+        byte[] file = PdfBuilder.Replace(WithObject4(Array("0", 100)), "startxref", "startxref 1%");
+        using PdfDocument doc = PdfDocument.Open(file, Limited(perObject: 50));
+        Assert.Equal(1, doc.PageCount);
+        Over(() => doc.GetObject(4), "MaxValuesPerObject");
+    }
+
+    // Not inlined, so that no local of the caller keeps the object alive.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Read(PdfDocument doc, int number) => ((PdfArray)doc.GetObject(number)!).Count;
+
+    [Fact]
+    public void ObjectsThatWereLetGoDoNotAddUp()
+    {
+        using PdfDocument doc = PdfDocument.Open(Packed(50, static _ => Array("0", 500), ""), Limited(held: 2000));
+        for (int pass = 0; pass < 3; pass++)
+        {
+            for (int i = 0; i < 50; i++)
+            {
+                Assert.Equal(500, Read(doc, 10 + i));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ObjectsHeldAtTheSameTimeAddUp(bool editing)
+    {
+        using PdfDocument doc = PdfDocument.Open(Packed(50, static _ => Array("<<>>", 500), ""), Limited(held: 2000, editing: editing));
+        var held = new List<PdfObject>();
+        Over(
+            () =>
+            {
+                for (int i = 0; i < 50; i++)
+                {
+                    held.Add(doc.GetObject(10 + i)!);
+                }
+            },
+            "MaxValues");
+
+        // An editable document keeps what it read whether or not the caller does.
+        Assert.InRange(held.Count, 3, 4);
+        GC.KeepAlive(held);
+    }
+
+    [Fact]
+    public void APartOfAnObjectKeepsTheWholeCounted()
+    {
+        using PdfDocument doc = PdfDocument.Open(Packed(20, static _ => "[<< /A 1 >> " + Array("0", 500) + "]", ""), Limited(held: 2000));
+        var held = new List<PdfObject>();
+        Over(
+            () =>
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    held.Add(First(doc, 10 + i));
+                }
+            },
+            "MaxValues");
+        GC.KeepAlive(held);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static PdfObject First(PdfDocument doc, int number) => ((PdfArray)doc.GetObject(number)!)[0]!;
+    }
+
+    [Fact]
+    public void AFormThatWouldHoldTooMuchThrowsInsteadOfListingFewerFields()
+    {
+        string fields = string.Concat(Enumerable.Range(10, 20).Select(static n => $"{n} 0 R "));
+        byte[] file = Packed(20, static i => $"<< /FT /Sig /T (s{i}) /V << /Type /Sig >> /X {Array("<<>>", 500)} >>", $"/AcroForm << /Fields [{fields}] >>");
+
+        using (PdfDocument all = PdfDocument.Open(file))
+        {
+            Assert.Equal(20, all.GetSignatures().Count);
+        }
+
+        using PdfDocument doc = PdfDocument.Open(file, Limited(held: 3000));
+        Over(() => doc.GetSignatures(), "MaxValues");
+        Over(() => doc.VerifySignatures(), "MaxValues");
+        Over(() => _ = doc.Form, "MaxValues");
+
+        // The document is still usable.
+        Assert.NotNull(doc.GetObject(3));
+        Assert.Equal(1, doc.PageCount);
+        Assert.Contains(doc.Diagnostics, static d => d.Severity == PdfSeverity.Error && d.Message.Contains("MaxValues)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnUpdateWithAnObjectOverTheLimitIsNeverValid()
+    {
+        TestPki pki = TestPki.Shared;
+        byte[] signed = SignedPdf.SignWith(SignedPdf.BaseFile(new SignedPdf.Options(), out _), pki.RsaSigner, new CmsSpec { Cades = false });
+        foreach (int number in new[] { 1, 3, 5, 60 })
+        {
+            byte[] updated = SignedPdf.Append(signed, new Dictionary<int, string> { [number] = $"<< /Type /Catalog /Pages 2 0 R /X {Array("0", 2000)} >>" }, 100);
+            try
+            {
+                // The catalog is needed to open the file at all, so there the limit is reported by Open.
+                using PdfDocument doc = PdfDocument.Open(updated, Limited(perObject: 1000));
+                PdfSignatureReport report = doc.VerifySignatures(pki.Trusting());
+                Assert.All(report.Signatures, static v => Assert.False(v.IsValid));
+            }
+            catch (PdfLimitException)
+            {
+            }
+        }
+    }
+}

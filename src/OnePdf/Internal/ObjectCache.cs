@@ -121,6 +121,36 @@ internal sealed class ObjectCache
         }
     }
 
+    /// <summary>Drops the entries <paramref name="droppable"/> picks, so that only what something else refers to stays in memory.</summary>
+    public void Drop(Func<object, bool> droppable)
+    {
+        lock (_gate)
+        {
+            for (Node? n = _head; n is not null;)
+            {
+                Node? next = n.Next;
+                if (droppable(n.Value!))
+                {
+                    Unlink(n);
+                    _map.Remove(n.Key);
+                    _bytes -= n.Size;
+                }
+
+                n = next;
+            }
+
+            if (_large is { } large && droppable(large.Value!))
+            {
+                if (_map.TryGetValue(large.Key, out Node? held) && ReferenceEquals(held, large))
+                {
+                    _map.Remove(large.Key);
+                }
+
+                _large = null;
+            }
+        }
+    }
+
     private void PushFront(Node n)
     {
         n.Prev = null;

@@ -129,7 +129,42 @@ public sealed partial class PdfDocument
         return null;
     }
 
+    // Objects over PdfLimits.MaxValuesPerObject, so that asking again, however often, does not parse them again.
+    private Dictionary<(int View, int Number), string>? _overLimit;
+
     private (object, long) LoadObject(int number, int view)
+    {
+        if (_overLimit is { } over)
+        {
+            lock (over)
+            {
+                if (over.TryGetValue((view, number), out string? why))
+                {
+                    throw new PdfLimitException(why) { ObjectNumber = number, PerObject = true };
+                }
+            }
+        }
+
+        try
+        {
+            return ReadEntry(number, view);
+        }
+        catch (PdfLimitException e) when (e.PerObject)
+        {
+            Dictionary<(int, int), string> map = LazyInitializer.EnsureInitialized(ref _overLimit, static () => []);
+            lock (map)
+            {
+                if (map.TryAdd((view, number), e.Message))
+                {
+                    _diag.ErrorThrownByCaller(e.Message + " It was not read.", number);
+                }
+            }
+
+            throw;
+        }
+    }
+
+    private (object, long) ReadEntry(int number, int view)
     {
         XrefEntry? entry = LookupEntry(view, number);
         if (entry is not { } e || e.Type == 0)

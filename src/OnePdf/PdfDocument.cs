@@ -28,6 +28,12 @@ public sealed partial class PdfDocument : IDisposable
         Limits = options.Limits;
         _diag = new DiagnosticBag(options.Strict);
         Cache = new ObjectCache(Math.Max(0, options.ObjectCacheBytes));
+        if (Limits.MaxValues < long.MaxValue)
+        {
+            ObjectCache cache = Cache;
+            Values = new ValueLedger(Limits.MaxValues, () => cache.Drop(static v => v is PdfObject), _diag);
+        }
+
         _scan = new Lazy<ScanResult>(ScanFile, LazyThreadSafetyMode.ExecutionAndPublication);
         _pageCount = new Lazy<int>(CountPagesLean, LazyThreadSafetyMode.ExecutionAndPublication);
         if (emptyTemplate)
@@ -45,6 +51,8 @@ public sealed partial class PdfDocument : IDisposable
             _nextObjectNumber = Math.Max(1, ObjectCount); // object 0 is the free-list head, never an object
         }
     }
+
+    internal ValueLedger? Values { get; }
 
     /// <summary>The bounds in force for this document.</summary>
     public PdfLimits Limits { get; }

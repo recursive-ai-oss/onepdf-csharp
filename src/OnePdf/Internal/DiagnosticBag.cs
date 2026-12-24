@@ -16,6 +16,9 @@ internal sealed class DiagnosticBag
 
     public void Error(string message, int obj = -1, long offset = -1) => Add(PdfSeverity.Error, message, obj, offset);
 
+    /// <summary>Records an error that the caller reports with an exception of its own, so strict mode does not throw here.</summary>
+    public void ErrorThrownByCaller(string message, int obj) => Record(PdfSeverity.Error, message, obj, -1);
+
     private void Add(PdfSeverity severity, string message, int obj, long offset)
     {
         if (_strict && severity >= PdfSeverity.Warning)
@@ -23,6 +26,11 @@ internal sealed class DiagnosticBag
             throw new PdfFormatException(message) { ObjectNumber = obj, Offset = offset };
         }
 
+        Record(severity, message, obj, offset);
+    }
+
+    private void Record(PdfSeverity severity, string message, int obj, long offset)
+    {
         lock (_items)
         {
             if (_items.Count < MaxRecorded)

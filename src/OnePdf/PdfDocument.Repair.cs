@@ -29,7 +29,16 @@ public sealed partial class PdfDocument
                 }
 
                 result.Objects[num] = (headerStart, gen);
-                ParsedObject? p = ParseIndirectAt(headerStart, num, resolver, null);
+                ParsedObject? p;
+                try
+                {
+                    p = ParseIndirectAt(headerStart, num, resolver, null);
+                }
+                catch (PdfLimitException e) when (e.PerObject)
+                {
+                    p = null; // the file opens; asking for this object reports the limit
+                }
+
                 if (p is null)
                 {
                     pos += 3;

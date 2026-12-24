@@ -20,6 +20,9 @@ public sealed class PdfDictionary : PdfObject
 
     internal PdfDictionary(PdfResolver? resolver) => _resolver = resolver;
 
+    // The outermost container of the parsed object this one is inside (see ValueLedger); null otherwise.
+    internal PdfObject? Root;
+
     /// <summary>
     /// Creates an empty dictionary that belongs to no document yet. References stored in it do not resolve (getters return
     /// null for them) until it is added to a document, directly with <see cref="PdfDocument.AddObject"/> or by being set into
@@ -285,6 +288,9 @@ public sealed class PdfArray : PdfObject
     private PdfResolver? _resolver;
 
     internal PdfArray(PdfResolver? resolver) => _resolver = resolver;
+
+    // The outermost container of the parsed object this one is inside (see ValueLedger); null otherwise.
+    internal PdfObject? Root;
 
     /// <summary>Creates an empty array that belongs to no document yet (see <see cref="PdfDictionary()"/>).</summary>
     public PdfArray()

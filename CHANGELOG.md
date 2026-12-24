@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Security
+
+- The number of values one object may hold, and a document may hold in memory at the same time, is limited, so a small file can't use a large amount of memory when it is read. Callers can change both limits (`PdfLimits.MaxValuesPerObject`, `PdfLimits.MaxValues`).
+
 ### Changed
 
 - The signature check does a bounded amount of work on every file. Where it cannot follow something to the end, the result is unknown.

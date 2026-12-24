@@ -15,6 +15,8 @@ public sealed record PdfLimits
         MaxDecodedStreamBytes = int.MaxValue,
         MaxExpansionRatio = long.MaxValue / 2,
         MaxNestingDepth = 100_000,
+        MaxValuesPerObject = int.MaxValue,
+        MaxValues = long.MaxValue,
         MaxRecursionDepth = 100_000,
         MaxObjects = int.MaxValue,
         MaxOperatorsPerPage = long.MaxValue,
@@ -45,6 +47,26 @@ public sealed record PdfLimits
 
     /// <summary>Deepest nesting of arrays and dictionaries inside one object. Default 256.</summary>
     public int MaxNestingDepth { get; init; } = 256;
+
+    /// <summary>
+    /// Most values in one parsed object: every array element and every dictionary entry counts as one, nested ones
+    /// included. An object with more is not read: asking for it, or for anything that needs it, throws
+    /// <see cref="PdfLimitException"/>, and an error diagnostic names the object. A value takes far more memory than the
+    /// few bytes it can be stored in, so <see cref="MaxDecodedStreamBytes"/> alone does not bound it. Default 2^20.
+    /// </summary>
+    public int MaxValuesPerObject { get; init; } = 1 << 20;
+
+    /// <summary>
+    /// Most values, counted as for <see cref="MaxValuesPerObject"/>, in all the parsed objects that are in memory at the
+    /// same time, whether the document holds them (pages, form fields, annotations, an editable document) or the caller
+    /// does. Objects that were read and have been let go do not count, so reading a large document from end to end does
+    /// not add up. To see what is still held, a full garbage collection is run when the values read since the last one
+    /// could pass the limit, and before the limit is reported the object cache is emptied. The object that does not fit
+    /// throws <see cref="PdfLimitException"/>. After a collection the next one waits for another quarter of the limit to be
+    /// read, so what is held can pass the limit by about that much before it is noticed. The count is kept per open
+    /// document. Default 2^22.
+    /// </summary>
+    public long MaxValues { get; init; } = 1L << 22;
 
     /// <summary>Deepest chain of form XObjects, patterns, Type 3 glyphs and annotations, and of indirect references followed in a row. Default 32.</summary>
     public int MaxRecursionDepth { get; init; } = 32;
