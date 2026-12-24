@@ -49,7 +49,7 @@ public sealed class PdfRevision
     private bool _shares;
 
     // The same revision for a walk that reads entries only through this object's Resolve: an object that no later update
-    // wrote is then loaded once for all the revisions that hold it. What it holds must not be resolved through itself.
+    // wrote is then loaded once for all the revisions that hold it, unless how it reads depends on other objects. What it holds must not be resolved through itself.
     internal PdfRevision Sharing() => new(_doc, Index, _view, _section) { _shares = true };
 
     private int ViewFor(int number) => _shares ? _doc.SameObjectView(_view, number) : _view;
