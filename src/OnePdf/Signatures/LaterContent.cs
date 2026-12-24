@@ -601,7 +601,8 @@ internal sealed partial class LaterContent
     public FieldKind KindOf(PdfDictionary signed)
     {
         NameTable names = _signedNames ??= new NameTable { Reads = _alsoRead };
-        // Where not every field can be followed, what is above this one is not known. That is found out once.
+        // Where not every field can be followed, only /Parent leads upwards. The walk over the names of the same revisions
+        // then leaves the result unknown. That is found out once.
         if (_signedFields is null && !_signedFieldsUnread)
         {
             _signedFields = Reach(_signed, forNames: true);
@@ -610,7 +611,7 @@ internal sealed partial class LaterContent
 
         FieldNode node = NodeOf(_signedFields ?? _parentsOnly ?? (_parentsOnly = new Fields { Revision = _signed, Reached = [], Listers = [] }), names, signed);
         bool pushButton = (node.Types & ButtonType) != 0 && (node.Flags & (1 << 16)) != 0;
-        return new FieldKind(node.Types, (node.Flags & 1) != 0, pushButton, node.Incomplete || _signedFieldsUnread);
+        return new FieldKind(node.Types, (node.Flags & 1) != 0, pushButton, node.Incomplete);
     }
 
     internal readonly record struct FieldKind(int Types, bool ReadOnly, bool PushButton, bool Incomplete)
