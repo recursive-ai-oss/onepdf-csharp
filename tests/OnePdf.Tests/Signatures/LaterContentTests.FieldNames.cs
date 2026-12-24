@@ -50,11 +50,11 @@ public partial class LaterContentTests
         if (expected == "Refused")
         {
             Assert.False(v.IsValid, Dump(v));
-            Assert.True(listed || v.Changes.Any(static c => c.Description.Contains("a value of its own", StringComparison.Ordinal)), Dump(v));
+            Assert.True(listed || v.Changes.Any(static c => c.Description.Contains("holds of its own", StringComparison.Ordinal)), Dump(v));
         }
         else
         {
-            Assert.DoesNotContain(v.Changes, static c => c.Description.Contains("a value of its own", StringComparison.Ordinal));
+            Assert.DoesNotContain(v.Changes, static c => c.Description.Contains("holds of its own", StringComparison.Ordinal));
         }
     }
 
@@ -82,6 +82,28 @@ public partial class LaterContentTests
             AllowUncheckedVisibleContent = true,
         });
         Assert.False(v.IsValid, Dump(v));
+    }
+
+    [Theory]
+    [InlineData("/V (999)", "", "Refused")]
+    [InlineData("", "", "Refused")] // taken away
+    [InlineData("/V 30 0 R", "(999)", "Refused")] // through an object of its own
+    [InlineData("/V 30 0 R", "(1)", "Accepted")] // the same value
+    [InlineData("/V (1)", "", "Accepted")] // written again
+    public void AValueThatAWidgetWithoutANameAlreadyHadMayNotChange(string value, string own, string expected)
+    {
+        byte[] signed = Signed(0, (3, Page("4 0 R 9 0 R 31 0 R")), (5, Form("4 0 R 9 0 R")),
+            (9, Named("a", "/V (1) /Kids [31 0 R]")), (31, Nameless("/Parent 9 0 R /V (1)")));
+        byte[] file = Update(signed, [(31, Nameless("/Parent 9 0 R " + value)), .. own.Length > 0 ? new[] { (30, own) } : []]);
+        if (expected == "Refused")
+        {
+            ExpectOwnValueRefused(file);
+        }
+        else
+        {
+            PdfSignatureVerification v = SignedPdf.VerifyOne(file, Pki.Trusting());
+            Assert.DoesNotContain(v.Changes, static c => c.Description.Contains("holds of its own", StringComparison.Ordinal));
+        }
     }
 
     [Theory]
@@ -125,5 +147,38 @@ public partial class LaterContentTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.False(SignedPdf.VerifyOne(file, Pki.Trusting()).IsValid);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), clock.Elapsed.ToString());
+    }
+
+    private const string Sig = "/Type /Annot /Subtype /Widget /FT /Sig /T (Late) /Rect [0 0 0 0] /P 3 0 R /F 132";
+
+    // Object 40 is added to the form and the page, and 41 and 42 are what it has below it.
+    private static byte[] AddingTree(string top, params (int Number, string Body)[] below) => Update(WithGroup(),
+        [(3, Page("4 0 R 9 0 R 11 0 R 40 0 R")), (5, Form("4 0 R 9 0 R 8 0 R 40 0 R")), (40, top), .. below]);
+
+    [Theory]
+    [InlineData($"<< {Sig} /Kids [41 0 R] >>", "<< /Parent 40 0 R /FT /Tx /T (amount) /V (900) >>", "Unchecked")]
+    [InlineData($"<< {Sig} /Kids [41 0 R] >>", "<< /Parent 40 0 R /FT /Tx /V (900) >>", "Unchecked")]
+    [InlineData($"<< {Sig} /Kids [41 0 R] >>", "<< /Parent 40 0 R /FT /Tx /T (amount) /DV (900) >>", "Unchecked")]
+    [InlineData($"<< {Sig} /Kids [41 0 R] >>", "<< /Parent 40 0 R /T (more) /Kids [42 0 R] >>", "Unchecked")]
+    [InlineData("<< /FT /Tx /T (New) /Kids [41 0 R] >>", "<< /Parent 40 0 R /T (amount) /V (900) >>", "Unchecked")]
+    [InlineData("<< /T (New) /Kids [41 0 R] >>", "<< /Parent 40 0 R /FT /Tx /T (amount) /V (900) >>", "Unchecked")]
+    [InlineData("<< /FT /Tx /T (New) /V (900) /Kids [41 0 R] >>", $"<< /Parent 40 0 R {Sig} >>", "Unchecked")]
+    [InlineData("<< /T (New) /Kids [41 0 R] >>", $"<< /Parent 40 0 R {Sig} >>", "Accepted")] // a signature field in a new group
+    [InlineData($"<< {Sig} /Kids [41 0 R] >>", "<< /Parent 40 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /P 3 0 R /F 132 /MK << >> >>", "Accepted")]
+    public void AValueBelowAnAddedFieldCounts(string top, string below, string expected) => Expect(Enum.Parse<Verdict>(expected),
+        AddingTree(top, [(41, below), .. OnlyIfNamed(below, (42, "<< /Parent 41 0 R /FT /Tx /V (900) >>"))]));
+
+    [Fact]
+    public void ManyAddedFieldsOverOneTreeAreFollowedOnce()
+    {
+        var more = new List<(int Number, string Body)>();
+        string kids = string.Concat(Enumerable.Range(0, 600).Select(static i => $" {3000 + i} 0 R"));
+        more.AddRange(Enumerable.Range(0, 600).Select(static i => (3000 + i, $"<< /T (k{i}) /Kids [3000 0 R] >>")));
+        more.AddRange(Enumerable.Range(0, 600).Select(i => (100 + i, $"<< /T (n{i}) /Kids [{kids}] >>")));
+        string listed = string.Concat(Enumerable.Range(0, 600).Select(static i => $" {100 + i} 0 R"));
+        byte[] file = Update(WithGroup(), [(5, Form("4 0 R 9 0 R 8 0 R" + listed)), .. more]);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        SignedPdf.VerifyOne(file, Pki.Trusting());
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), clock.Elapsed.ToString());
     }
 }

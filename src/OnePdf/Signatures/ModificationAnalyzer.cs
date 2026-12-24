@@ -336,7 +336,7 @@ internal static class ModificationAnalyzer
 
         Report(taken, "a field was added under the name of another field");
         Report(remapped, "the mapping name of a field was added, changed or removed");
-        Report(widgets, "a widget without a name was given a value of its own under a field");
+        Report(widgets, "the value that a widget without a name holds of its own under a field was given, changed or removed");
 
         void Report(IReadOnlyCollection<int> numbers, string why)
         {

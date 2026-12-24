@@ -222,8 +222,9 @@ Flate-compressed form of up to 1 MiB decoded. Anything the check doesn't know co
   filled, and a lock on the name covers all of them. Names are compared part by part, so `total.` is `total`. An update that adds a
   field under the full name of a field that is already there is not allowed, whatever the new field holds. A mapping name (`/TM`) counts as a name, and adding, changing or removing that of an existing
   field is not allowed. An entry of the form's `/Fields` is named from the top as well as through its `/Parent`. An update may not
-  leave a widget without a `/T` under a field with a `/V` of its own that it did not have, whether the widget is new, reuses
-  an object number or was there before. The result is unknown when an added field has a name that is not a well-formed, printable text string, is
+  give, change or remove a `/V` of its own on a widget without a `/T` under a field, whether the widget is new, reuses an
+  object number or was there before. A value on a kid of an added field, at any depth, is judged like a value on an added field:
+  it couldn't be checked. The result is unknown when an added field has a name that is not a well-formed, printable text string, is
   not linked to its parent and kids by references, or has a reference that leads nowhere.
 - **Check boxes and radio buttons:** any change to the value or state (`/V`, `/AS`) after signing couldn't be checked.
 - **Changing a value that was already there**, or an appearance without the value, couldn't be checked.

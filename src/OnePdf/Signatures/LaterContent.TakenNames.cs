@@ -51,7 +51,7 @@ internal sealed partial class LaterContent
     /// has, and those whose mapping name they add, change or remove: the number of each one's object, or of the nearest one
     /// above that has a number, else -1. Each update is held against the revision just before it.
     /// <see cref="Unfinished"/> says when not all fields could be followed. <c>Widgets</c> are the dictionaries without a
-    /// name of their own that an update leaves with a <c>/V</c> under the name of a field, where they were not such before.
+    /// name of their own under the name of a field whose own <c>/V</c> an update gives, changes or takes away.
     /// </summary>
     public (IReadOnlyCollection<int> Taken, IReadOnlyCollection<int> Remapped, IReadOnlyCollection<int> Widgets, string? Unclear) TakenNames(int first, int last)
     {
@@ -215,6 +215,25 @@ internal sealed partial class LaterContent
         int matchedWild = 0;
         var checkedNames = new HashSet<PdfObject>(ReferenceEqualityComparer.Instance);
         var parents = new Dictionary<object, bool>(); // by dictionary: whether its parents end
+        var still = new HashSet<int>();
+        foreach (Entry entry in after.Entries)
+        {
+            if (entry.Dictionary.Reference is { } r)
+            {
+                still.Add(r.Number);
+            }
+        }
+
+        foreach (Entry gone in before.Entries)
+        {
+            WorkMeter.Charge(16);
+            if (gone.Valued && gone.Dictionary.Reference is { } r && !still.Contains(r.Number)
+                && gone.Node.Names.Exists(before.Held.Contains))
+            {
+                found.Widgets.Add(gone.Node.Number);
+            }
+        }
+
         foreach (Entry entry in after.Entries)
         {
             _ct.ThrowIfCancellationRequested();
@@ -282,8 +301,16 @@ internal sealed partial class LaterContent
             }
 
             // ISO 32000-2 12.7.4.2: a widget without a /T is part of the field above it, so a /V of its own is a second value
-            // of that field. One that had such a value under the same name before is judged by the rules for values.
-            if (entry.Valued && !(old is { Valued: true } was && node.Names.TrueForAll(was.Node.Names.Contains)) && UnderAField(node))
+            // of that field. It may not be given, changed or taken away.
+            if (old is { Valued: true } was && UnderAField(was.Node))
+            {
+                if (!(entry.Valued && node.Names.TrueForAll(was.Node.Names.Contains)
+                    && Same(Get(earlier, was.Dictionary, "V"), Get(later, entry.Dictionary, "V"))))
+                {
+                    found.Widgets.Add(node.Number);
+                }
+            }
+            else if (entry.Valued && UnderAField(node))
             {
                 found.Widgets.Add(node.Number);
             }
