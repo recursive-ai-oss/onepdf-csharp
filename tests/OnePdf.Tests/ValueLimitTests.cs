@@ -102,6 +102,28 @@ public class ValueLimitTests
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before - first, 0, 1 << 20);
     }
 
+    [Theory]
+    [InlineData(1000, 1L << 22)]
+    [InlineData(16 << 20, 1L << 22)]
+    [InlineData(40 << 20, 10L << 20)]
+    [InlineData(100 << 20, 1L << 24)]
+    public void TheDefaultFollowsTheFileLength(int length, long expected)
+    {
+        byte[] file = new byte[Math.Max(length, PdfBuilder.Simple().Length)];
+        PdfBuilder.Simple().CopyTo(file, 0);
+        file.AsSpan(PdfBuilder.Simple().Length).Fill((byte)' ');
+
+        using PdfDocument doc = PdfDocument.Open(file);
+        Assert.Equal(expected, doc.Limits.MaxValues);
+        Assert.Equal(PdfLimits.Default.MaxValuesPerObject, doc.Limits.MaxValuesPerObject);
+
+        // A set value applies as it is, the default one included.
+        using PdfDocument set = PdfDocument.Open(file, new PdfOpenOptions { Limits = new PdfLimits { MaxValues = 1L << 22 } });
+        Assert.Equal(1L << 22, set.Limits.MaxValues);
+        using PdfDocument changed = PdfDocument.Open(file, new PdfOpenOptions { Limits = PdfLimits.Default with { MaxNestingDepth = 64 } });
+        Assert.Equal(expected, changed.Limits.MaxValues);
+    }
+
     [Fact]
     public void UnrestrictedReadsEverything()
     {

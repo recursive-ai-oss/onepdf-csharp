@@ -57,22 +57,43 @@ public sealed record PdfLimits
     public int MaxValuesPerObject { get; init; } = 1 << 20;
 
     /// <summary>
-    /// Most values, counted as for <see cref="MaxValuesPerObject"/>, in all the parsed objects that are in memory at the same
-    /// time, whether the document holds them (pages, form fields, annotations, an editable document) or the caller does.
-    /// Objects that were read and have been let go do not count, so reading a large document from end to end does not add up.
-    /// To see what is still held, a full garbage collection is run when the values read since the last one could pass the
-    /// limit, and before the limit is reported the object cache is emptied. The object that does not fit throws
-    /// <see cref="PdfLimitException"/> with a message that names this setting. After a collection the next one waits for
-    /// another quarter of the limit to be read, and what a document reads first is not watched at all, so more than the limit
-    /// can be held before the first such exception, and small objects can still be read after it. What is held stays below one
-    /// and a half times the limit, whatever a caller does after the exception. A very large document that is held in memory as
-    /// a whole can reach this limit, for example when it is edited and saved, when its structure tree is read or in a PDF/UA
-    /// check; raise this limit for that. The bytes of the strings and names those objects hold, keys included and counted after
-    /// unescaping, are bounded in the same way, at 32 bytes for each value of this limit (128 MiB by default); one object whose
-    /// text is over that is not read to its end. The count is kept per open document. Default 4,194,304 (2^22). Raise it, or
-    /// use <see cref="Unrestricted"/>, to hold more.
+    /// Most values, counted as for <see cref="MaxValuesPerObject"/>, in all the parsed objects that are in memory at the
+    /// same time, whether the document holds them (pages, form fields, annotations, an editable document) or the caller
+    /// does. Objects that were read and have been let go do not count, so reading a large document from end to end does
+    /// not add up. The object that does not fit throws <see cref="PdfLimitException"/> with a message that names this
+    /// setting.
     /// </summary>
-    public long MaxValues { get; init; } = 1L << 22;
+    /// <remarks>
+    /// <para><b>Default:</b> when this property is not set, the limit of an opened document follows the length of its file:
+    /// a quarter of the length in bytes, at least 4,194,304 (2^22) and at most 16,777,216 (2^24), so files up to 16 MiB
+    /// have 4,194,304. A stream that cannot seek is counted after it has been read. The property itself reads 4,194,304
+    /// when not set; <see cref="PdfDocument.Limits"/> has the number in force for a document. A value that is set applies
+    /// exactly, whatever the file's length. Raise it, or use <see cref="Unrestricted"/>, to hold more.</para>
+    /// <para>To see what is still held, a full garbage collection is run when the values read since the last one could pass
+    /// the limit, and before the limit is reported the object cache is emptied. After a collection the next one waits for
+    /// another quarter of the limit to be read, and what a document reads first is not watched at all, so more than the
+    /// limit can be held before the first such exception, and small objects can still be read after it. What is held stays
+    /// below one and a half times the limit, whatever a caller does after the exception.</para>
+    /// <para>The bytes of the strings and names those objects hold, keys included and counted after unescaping, are bounded
+    /// in the same way, at 32 bytes for each value of this limit (128 to 512 MiB by default); one object whose text is over
+    /// that is not read to its end. The count is kept per open document. A very large document that is held in memory as a
+    /// whole, for example to edit and save it, can still reach the limit; raise it for that.</para>
+    /// </remarks>
+    public long MaxValues
+    {
+        get => _maxValues ?? LeastDefaultValues;
+        init => _maxValues = value;
+    }
+
+    private const long LeastDefaultValues = 1L << 22;
+    private const long MostDefaultValues = 1L << 24;
+
+    // Null while the caller has not set it: the default then follows the file's length.
+    private readonly long? _maxValues;
+
+    /// <summary>These limits as they apply to a file of <paramref name="length"/> bytes.</summary>
+    internal PdfLimits ForFileLength(long length) =>
+        _maxValues is null && length / 4 > LeastDefaultValues ? this with { MaxValues = Math.Min(length / 4, MostDefaultValues) } : this;
 
     /// <summary>Deepest chain of form XObjects, patterns, Type 3 glyphs and annotations, and of indirect references followed in a row. Default 32.</summary>
     public int MaxRecursionDepth { get; init; } = 32;
