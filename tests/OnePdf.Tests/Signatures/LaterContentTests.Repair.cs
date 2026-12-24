@@ -84,7 +84,13 @@ public partial class LaterContentTests
     {
         byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 9 0 R")), (9, Text("total", "/V (100) /Parent 90 0 R")));
         ExpectUnknownOrNot(false, file);
-        ExpectUnknownOrNot(true, Update(file, (90, $"<< /Kids [9 0 R] {entry} >>")));
+
+        // The field names another parent than when it was signed, so its definition changed, as if it had been rewritten.
+        byte[] updated = Update(file, (90, $"<< /Kids [9 0 R] {entry} >>"));
+        PdfSignatureVerification v = SignedPdf.VerifyOne(updated, Pki.Trusting());
+        Assert.True(v.Coverage == PdfSignatureCoverage.EarlierRevisionDisallowedChanges, Dump(v));
+        Assert.Contains(v.Changes, static c => c.ObjectNumber == 9 && !c.Allowed);
+        Assert.DoesNotContain(v.Changes, static c => c.Description.Contains("nothing refers", StringComparison.Ordinal));
     }
 
     private static int Sized(int levels) => Math.Max(100, 200 + levels);

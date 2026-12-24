@@ -56,16 +56,33 @@ internal static class ModificationAnalyzer
     private const long MinWorkBudget = 1L << 30;
     private const int WorkPerFileByte = 32;
 
+    // While one check runs: the numbers that the signed document refers to although it has no object there, or only null, and
+    // that a later update gave one. A reference to such a number reads differently although it is written as before, so
+    // DeepEqual does not take it for equal, and what holds it is judged as if the content had been written into it.
+    [ThreadStatic]
+    private static HashSet<int>? t_filled;
+
+    /// <summary>Whether the check that runs found this number referred to when signed and given an object since.</summary>
+    internal static bool IsFilled(int number) => t_filled?.Contains(number) == true;
+
     public static void Analyze(PdfSignature sig, PdfSignatureVerification v, List<string> warnings, PdfSignatureVerifyOptions options, SignatureChecks checks, CancellationToken ct)
     {
         v.WorkBudget = options.WorkBudget ?? Math.Max(MinWorkBudget, WorkPerFileByte * sig.Document.FileLength);
         using var meter = new WorkMeter(v.WorkBudget, ct);
+
+        // A check can run inside another on the same thread, so each starts with nothing filled and puts back what it found.
+        HashSet<int>? outer = t_filled;
+        t_filled = null;
         try
         {
             Compare(sig, v, warnings, options, checks, ct);
         }
         catch (WorkBudgetException)
         {
+        }
+        finally
+        {
+            t_filled = outer;
         }
 
         v.WorkUsed = meter.Used;
@@ -195,22 +212,62 @@ internal static class ModificationAnalyzer
         var refusedAdditions = new HashSet<int>();
         var fresh = new List<(int Number, PdfObject Value)>();
         var rootCategory = new Dictionary<int, (PdfChangeCategory Cat, bool Allowed, string Why)>();
+        var present = new List<(int Number, PdfObject Before, PdfObject? After)>();
         foreach (int n in numbers)
         {
             ct.ThrowIfCancellationRequested();
             PdfObject? before = Read(signed, n, warnings);
             PdfObject? after = Read(newest, n, warnings);
-            if (before is null && after is null)
+            if (before is not null)
             {
-                continue;
+                present.Add((n, before, after));
+            }
+            else if (after is not null)
+            {
+                fresh.Add((n, after));
+            }
+        }
+
+        // ISO 32000-2 7.3.10: a reference to an object that is not there is a reference to null. Giving that number an object
+        // changes everything that refers to it, so those objects are judged too although no update wrote them.
+        var holders = new SortedDictionary<int, int>();
+        if (fresh.Count > 0)
+        {
+            var filled = new HashSet<int>();
+            try
+            {
+                if (!FindHolders(prefix?.Revisions[^1] ?? signed, [.. fresh.Select(static f => f.Number)], holders, filled, out int throughReference, (1L << 23) + fileLength, ct))
+                {
+                    gaveUp.Add("the documents are too large to walk");
+                }
+
+                // No program writes an object that is only a reference to one it does not write, so this is not judged.
+                if (throughReference >= 0)
+                {
+                    gaveUp.Add("the signed revision refers, through an object that is only a reference, to a number that had no content when signed and now has (object " + throughReference + ")");
+                }
+            }
+            catch (PdfException e) when (e is not PdfSourceChangedException)
+            {
+                gaveUp.Add(e.Message);
             }
 
-            if (before is null)
+            if (filled.Count > 0)
             {
-                fresh.Add((n, after!));
-                continue;
+                t_filled = filled;
+                foreach (int n in holders.Keys)
+                {
+                    if (!numbers.Contains(n) && Read(signed, n, warnings) is { } before)
+                    {
+                        present.Add((n, before, Read(newest, n, warnings)));
+                    }
+                }
             }
+        }
 
+        foreach ((int n, PdfObject before, PdfObject? after) in present)
+        {
+            ct.ThrowIfCancellationRequested();
             if (after is not null && DeepEqual(before, after))
             {
                 // Two failed reads look alike but say nothing about the object.
@@ -222,7 +279,8 @@ internal static class ModificationAnalyzer
                 continue;
             }
 
-            ctx.Current = n;
+            // What no update wrote was changed by the update that wrote what it refers to.
+            ctx.Current = !numbers.Contains(n) && holders.TryGetValue(n, out int held) ? held : n;
             Verdict verdict = after is null ? ctx.Deleted(n, before) : ctx.Classify(n, before, after);
             changes.Add(new PdfSignatureChange(n, verdict.Category, verdict.Allowed, verdict.Description) { IsUncheckedVisibleContent = verdict.Unchecked });
             if (after is not null)
@@ -307,7 +365,7 @@ internal static class ModificationAnalyzer
 
         for (int i = 0; i < changes.Count && emptyForms.Count > 0; i++)
         {
-            if (changes[i].Allowed && emptyForms.Contains(changes[i].ObjectNumber))
+            if (changes[i].Allowed && emptyForms.Contains(changes[i].ObjectNumber) && !IsFilled(changes[i].ObjectNumber))
             {
                 changes[i] = changes[i] with { Description = "new object: an empty form that nothing refers to" };
             }
@@ -551,6 +609,88 @@ internal static class ModificationAnalyzer
         }
     }
 
+    // Which objects of the signed document, reached from its trailer, refer to one of the wanted numbers: each with one of the
+    // numbers it refers to, and all those numbers in 'found'. 'throughReference' is an object that is only a reference to a
+    // wanted number, or -1: reading stops at null there, so what refers to it cannot be told apart. False when the walk reached
+    // its bound.
+    private static bool FindHolders(PdfRevision signed, HashSet<int> wanted, SortedDictionary<int, int> holders, HashSet<int> found,
+        out int throughReference, long budget, CancellationToken ct)
+    {
+        throughReference = -1;
+        var seen = new HashSet<int>();
+        var stack = new Stack<(PdfObject Value, int Holder)>();
+        foreach (string key in (ReadOnlySpan<string>)["Root", "Info", "Encrypt"])
+        {
+            if (signed.Trailer.GetRaw(key) is { } root)
+            {
+                stack.Push((root, -1));
+            }
+        }
+
+        while (stack.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (--budget < 0)
+            {
+                return false;
+            }
+
+            (PdfObject value, int holder) = stack.Pop();
+            switch (value)
+            {
+                case PdfReference r:
+                    if (wanted.Contains(r.Number))
+                    {
+                        found.Add(r.Number);
+                        if (holder >= 0)
+                        {
+                            holders.TryAdd(holder, r.Number);
+                        }
+                    }
+
+                    // Every object is read as written and only once, so chains of references of any length and loops end.
+                    if (seen.Add(r.Number))
+                    {
+                        try
+                        {
+                            PdfObject target = signed.GetWritten(r.Number);
+                            if (target is PdfReference next && wanted.Contains(next.Number))
+                            {
+                                throughReference = r.Number;
+                            }
+
+                            stack.Push((target, r.Number));
+                        }
+                        catch (PdfFormatException)
+                        {
+                            // What cannot be read refers to nothing.
+                        }
+                    }
+
+                    break;
+                case PdfDictionary d:
+                    foreach (KeyValuePair<string, PdfObject> kv in d.Entries)
+                    {
+                        stack.Push((kv.Value, holder));
+                    }
+
+                    break;
+                case PdfStream s:
+                    stack.Push((s.Dictionary, holder));
+                    break;
+                case PdfArray a:
+                    for (int i = 0; i < a.Count; i++)
+                    {
+                        stack.Push((a.GetRaw(i), holder));
+                    }
+
+                    break;
+            }
+        }
+
+        return true;
+    }
+
     private static void Refuse(List<PdfSignatureChange> changes, Dictionary<int, int> index, int number, PdfChangeCategory category, string why, bool unchecked_ = false)
     {
         var change = new PdfSignatureChange(number, category, false, why) { IsUncheckedVisibleContent = unchecked_ };
@@ -763,7 +903,8 @@ internal static class ModificationAnalyzer
             }
             else
             {
-                changes.Add(new PdfSignatureChange(n, PdfChangeCategory.Other, true, "new object that nothing refers to"));
+                changes.Add(new PdfSignatureChange(n, PdfChangeCategory.Other, true,
+                    IsFilled(n) ? "new object that the signed document already refers to" : "new object that nothing refers to"));
             }
         }
 
@@ -790,7 +931,7 @@ internal static class ModificationAnalyzer
                 case PdfDictionary d:
                     foreach (KeyValuePair<string, PdfObject> kv in d.Entries)
                     {
-                        if (!IsBackReference(d, kv.Key))
+                        if (!IsBackReference(d, kv.Key) || (kv.Value is PdfReference back && IsFilled(back.Number)))
                         {
                             stack.Push(kv.Value);
                         }
@@ -823,7 +964,8 @@ internal static class ModificationAnalyzer
                 return false;
             }
 
-            if (ReferenceEquals(x, y))
+            // One and the same value reads differently on the two sides where it refers to a number that was given an object.
+            if (t_filled is null && ReferenceEquals(x, y))
             {
                 continue;
             }
@@ -836,7 +978,7 @@ internal static class ModificationAnalyzer
             switch (x)
             {
                 case PdfReference rx when y is PdfReference ry:
-                    if (rx.Number != ry.Number || rx.Generation != ry.Generation)
+                    if (rx.Number != ry.Number || rx.Generation != ry.Generation || IsFilled(rx.Number))
                     {
                         return false;
                     }
