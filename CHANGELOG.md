@@ -4,6 +4,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.29.0] - 2026-12-24
+
+**Update if your program relies on the signature check, or opens PDFs from people you don't know.** Earlier versions called some signed documents valid although a form value had been added to them, and with `AllowUncheckedVisibleContent` some where another program could show a changed value. A small file could also make reading its form or signatures take gigabytes of memory.
+
+**Two things can need a change in your code.** Saving into a certified or locked document now throws when the certification or lock forbids the change. And a document that holds more values in memory than the new limits allow throws `PdfLimitException` until you raise them.
+
 ### Security
 
 - Two new limits bound the memory that reading takes. `PdfLimits.MaxValuesPerObject` (default 1,048,576) limits the array elements and dictionary entries in one object, and `PdfLimits.MaxValues` (by default a quarter of the file length in bytes, at least 4,194,304 and at most 16,777,216) limits those of all objects held in memory at the same time, together with the bytes of their strings and names (32 per value, 128 to 512 MiB by default). Past a limit, `PdfLimitException` names it. Both can be raised. A very large document that is held in memory as a whole can still reach the second limit, for example when it is edited and saved; raise `PdfLimits.MaxValues` for that.
@@ -668,6 +674,7 @@ First release. Two packages, `RecursiveAI.OnePdf` (the library, `net10.0`, no de
 - Limits on by default (`PdfLimits`) and fuzzed parsers, filters and font readers; no `unsafe` code. OnePDF never runs code or touches the network.
 - `RecursiveAI.OnePdf.Fonts`: Liberation and Noto substitute outlines under the SIL Open Font License 1.1, registered with `FontsPackage.Register()`.
 
+[1.29.0]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.29.0
 [1.28.3]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.3
 [1.28.2]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.2
 [1.28.1]: https://github.com/recursive-ai-oss/onepdf-csharp/releases/tag/v1.28.1
