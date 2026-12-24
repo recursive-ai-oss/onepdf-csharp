@@ -70,8 +70,9 @@ internal sealed class ObjectParser
         {
             result = ReadValue(out keyword);
         }
-        catch (PdfLimitException e) when (e.PerObject && e.ObjectNumber < 0)
+        catch (PdfLimitException e) when (e.PerObject)
         {
+            WorkMeter.Refuse(e.Message);
             throw new PdfLimitException(e.Message) { ObjectNumber = _objNum, PerObject = true };
         }
         finally

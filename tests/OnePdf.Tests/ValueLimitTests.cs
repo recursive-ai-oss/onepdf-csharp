@@ -249,6 +249,63 @@ public class ValueLimitTests
         Assert.Contains(doc.Diagnostics, static d => d.Severity == PdfSeverity.Error && d.Message.Contains("MaxValues)", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("annotations")]
+    [InlineData("pages")]
+    [InlineData("outline")]
+    [InlineData("destinations")]
+    [InlineData("files")]
+    [InlineData("form")]
+    public void AListThatNeedsAnObjectOverTheLimitThrowsInsteadOfComingOutShorter(string list)
+    {
+        // Object 4 is the second entry of the list asked for, and the only one with many values.
+        string many = "/Many " + Array("0", 100);
+        var b = new PdfBuilder();
+        b.Obj(1, list switch
+        {
+            "outline" => "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+            "destinations" => "<< /Type /Catalog /Pages 2 0 R /Names << /Dests 5 0 R >> >>",
+            "files" => "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 5 0 R >> >>",
+            "form" => "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R 4 0 R] >> >>",
+            _ => "<< /Type /Catalog /Pages 2 0 R >>",
+        });
+        b.Obj(2, list == "pages" ? "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>" : "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        b.Obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [6 0 R 4 0 R] >>");
+        b.Obj(4, list switch
+        {
+            "pages" => $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {many} >>",
+            "outline" => $"<< /Title (b) /Parent 5 0 R {many} >>",
+            "destinations" => $"<< /Names [(b) [3 0 R /Fit]] {many} >>",
+            "files" => $"<< /Names [(b) << /Type /Filespec /F (b) >>] {many} >>",
+            "form" => $"<< /FT /Tx /T (b) {many} >>",
+            _ => $"<< /Type /Annot /Subtype /Text /Rect [0 0 1 1] {many} >>",
+        });
+        b.Obj(5, list == "outline" ? "<< /Type /Outlines /First 6 0 R /Last 4 0 R >>" : "<< /Kids [6 0 R 4 0 R] >>");
+        b.Obj(6, list switch
+        {
+            "outline" => "<< /Title (a) /Parent 5 0 R /Next 4 0 R >>",
+            "destinations" => "<< /Names [(a) [3 0 R /Fit]] >>",
+            "files" => "<< /Names [(a) << /Type /Filespec /F (a) >>] >>",
+            "form" => "<< /FT /Tx /T (a) >>",
+            _ => "<< /Type /Annot /Subtype /Text /Rect [0 0 1 1] >>",
+        });
+        long x = b.XrefTable(7);
+        b.Trailer("/Size 7 /Root 1 0 R", x);
+
+        using PdfDocument doc = PdfDocument.Open(b.ToArray(), Limited(perObject: 50));
+        Over(
+            () => _ = list switch
+            {
+                "annotations" => (object?)doc.Pages[0].Annotations.Count,
+                "pages" => doc.Pages.Count,
+                "outline" => doc.Outline.Count,
+                "destinations" => doc.NamedDestinationNames.Count,
+                "files" => doc.EmbeddedFiles.Count,
+                _ => doc.Form,
+            },
+            "MaxValuesPerObject");
+    }
+
     [Fact]
     public void AnUpdateWithAnObjectOverTheLimitIsNeverValid()
     {
@@ -263,6 +320,12 @@ public class ValueLimitTests
                 using PdfDocument doc = PdfDocument.Open(updated, Limited(perObject: 1000));
                 PdfSignatureReport report = doc.VerifySignatures(pki.Trusting());
                 Assert.All(report.Signatures, static v => Assert.False(v.IsValid));
+
+                // Whatever the check could not read, it says which limit stopped it.
+                if (number != 60)
+                {
+                    Assert.Contains(report.Signatures[0].Warnings, static w => w.Contains("PdfLimits.", StringComparison.Ordinal));
+                }
             }
             catch (PdfLimitException)
             {

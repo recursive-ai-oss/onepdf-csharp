@@ -74,7 +74,7 @@ internal static class ModificationAnalyzer
             v.Changes = [];
             v.HasOnlyUncheckedVisibleContent = false;
             v.Coverage = PdfSignatureCoverage.Unknown;
-            Warn(warnings, ["the check reached its limit for loading and decoding objects"]);
+            Warn(warnings, [meter.Refusal?.TrimEnd('.') ?? "the check reached its limit for loading and decoding objects"]);
         }
     }
 

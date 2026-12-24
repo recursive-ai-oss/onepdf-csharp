@@ -10,7 +10,7 @@ namespace OnePdf.Internal;
 /// includes objects already let go until one is run.
 /// </summary>
 /// <remarks>
-/// A collection runs when the total passes the limit, and after one the next waits until at least another quarter of the
+/// A collection, with the object cache emptied first, runs when the total passes the limit, and after one the next waits until at least another quarter of the
 /// limit has been read, so the cost is in proportion to what is read however close to the limit a document stays. What is
 /// held can exceed the limit by that quarter and one object before it is noticed.
 /// </remarks>
@@ -53,13 +53,9 @@ internal sealed class ValueLedger(long maximum, Action dropCached, DiagnosticBag
             _text += textBytes;
             if (_total > _checkAbove || _text > _textCheckAbove)
             {
+                // What the cache alone keeps does not have to stay, and one collection then shows the rest.
+                dropCached();
                 Collect();
-                if (_total > limit || _text > _textLimit)
-                {
-                    // What the cache alone keeps does not have to stay.
-                    dropCached();
-                    Collect();
-                }
 
                 string? over = _total > limit ? $"The objects held in memory would have more than {limit} values together (PdfLimits.MaxValues)."
                     : _text > _textLimit ? Lexer.TooMuchText(_textLimit)
@@ -85,6 +81,7 @@ internal sealed class ValueLedger(long maximum, Action dropCached, DiagnosticBag
                         diagnostics.ErrorThrownByCaller(error.Message + " The object was not read.", objectNumber);
                     }
 
+                    WorkMeter.Refuse(over);
                     throw error;
                 }
             }

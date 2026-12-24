@@ -140,6 +140,7 @@ public sealed partial class PdfDocument
             {
                 if (over.TryGetValue((view, number), out string? why))
                 {
+                    WorkMeter.Refuse(why);
                     throw new PdfLimitException(why) { ObjectNumber = number, PerObject = true };
                 }
             }
