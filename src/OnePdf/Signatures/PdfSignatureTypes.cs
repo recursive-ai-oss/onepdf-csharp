@@ -211,6 +211,9 @@ public sealed record PdfSignatureChange(int ObjectNumber, PdfChangeCategory Cate
     /// true when the option allows it.
     /// </summary>
     public bool IsUncheckedVisibleContent { get; init; }
+
+    /// <summary>A lock forbids it, also where the object has no field name to find the lock by.</summary>
+    internal bool ByLock { get; init; }
 }
 
 /// <summary>One certificate of a built chain.</summary>

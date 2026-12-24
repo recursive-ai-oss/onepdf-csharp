@@ -372,6 +372,7 @@ internal static class ModificationAnalyzer
             {
                 int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
                 Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, "a locked field was given a value, or a field without a name was added");
+                changes[index[at]] = changes[index[at]] with { ByLock = true };
             }
         }
 
@@ -1590,7 +1591,7 @@ internal static class ModificationAnalyzer
             }
 
             // The signature being made has no value yet, and will be one that verifies.
-            if (_checks.PendingHole >= 0 && s.ByteRange is { Count: 4 } range && range[1] == _checks.PendingHole)
+            if (_checks.PendingHole >= 0 && k == _lastRev && s.ByteRange is { Count: 4 } range && range[1] == _checks.PendingHole)
             {
                 return true;
             }
