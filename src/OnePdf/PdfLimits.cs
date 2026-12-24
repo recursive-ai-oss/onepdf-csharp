@@ -64,7 +64,10 @@ public sealed record PdfLimits
     /// could pass the limit, and before the limit is reported the object cache is emptied. The object that does not fit
     /// throws <see cref="PdfLimitException"/> with a message that names this setting. After a collection the next one waits for another quarter of the limit to be
     /// read; with what a document reads before it is watched at all, what is held can pass the limit by about three eighths
-    /// before it is noticed. The bytes of the strings and
+    /// and one object before the first such exception. After it, only small objects are read past what was held then, up to
+    /// a sixteenth of the limit more, until what is held has come down. A very large document that is held in memory as a
+    /// whole can reach this limit, for example when it is edited and saved, when its structure tree is read or in a PDF/UA
+    /// check; raise this limit for that. The bytes of the strings and
     /// names those objects hold, keys included and counted after unescaping, are bounded in the same way, at 32 bytes for
     /// each value of this limit (128 MiB by default); one object whose text is over that is not read to its end.
     /// The count is kept per open document. Default 4,194,304 (2^22). Raise it, or use <see cref="Unrestricted"/>, to

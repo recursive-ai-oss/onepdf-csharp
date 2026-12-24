@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 using System.Linq;
 namespace OnePdf;
 
@@ -90,7 +91,7 @@ public sealed class PdfPageCollection : IReadOnlyList<PdfPage>
 public sealed partial class PdfPage
 {
     private PdfPageNode _node;
-    private Lazy<IReadOnlyList<PdfAnnotation>> _annotations = null!;
+    private Once<IReadOnlyList<PdfAnnotation>> _annotations = null!;
 
     internal PdfPage(PdfDocument document, int index, PdfPageNode node)
     {
@@ -102,7 +103,7 @@ public sealed partial class PdfPage
 
         ReadGeometry(node, true);
         Resources = node.Resources as PdfDictionary ?? (node.Resources is PdfStream rs ? rs.Dictionary : new PdfDictionary(null));
-        _annotations = new Lazy<IReadOnlyList<PdfAnnotation>>(LoadAnnotations, LazyThreadSafetyMode.ExecutionAndPublication);
+        _annotations = new Once<IReadOnlyList<PdfAnnotation>>(LoadAnnotations);
     }
 
     /// <summary>
@@ -202,7 +203,7 @@ public sealed partial class PdfPage
     public IReadOnlyList<PdfAnnotation> Annotations => _annotations.Value;
 
     internal void ResetAnnotations() =>
-        _annotations = new Lazy<IReadOnlyList<PdfAnnotation>>(LoadAnnotations, LazyThreadSafetyMode.ExecutionAndPublication);
+        _annotations = new Once<IReadOnlyList<PdfAnnotation>>(LoadAnnotations);
 
     /// <summary>
     /// Adds a text markup annotation (Highlight, StrikeOut, Underline, Squiggly or Caret) to this page with a generated normal

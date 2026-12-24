@@ -44,7 +44,7 @@ public sealed partial class PdfDocument
     {
         _pages = null;
         _pageLabels = null;
-        _pageCount = new Lazy<int>(CountPagesLean, LazyThreadSafetyMode.ExecutionAndPublication);
+        _pageCount = new Once<int>(CountPagesLean);
         _treeWalkReported = false;
         _lostPages = null;
     }

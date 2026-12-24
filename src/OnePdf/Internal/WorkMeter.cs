@@ -40,7 +40,7 @@ internal sealed class WorkMeter : IDisposable
     /// </summary>
     public static void Refuse(string why)
     {
-        if (_current is { } meter)
+        if (_current is { } meter && meter._budget != long.MaxValue)
         {
             meter.Refusal = why;
             throw new WorkBudgetException();

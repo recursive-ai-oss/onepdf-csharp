@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 namespace OnePdf;
 
 /// <summary>
@@ -123,7 +124,7 @@ public sealed partial class PdfDocument
     /// <summary>The files of the <c>EmbeddedFiles</c> name tree, in tree order. Content is not read.</summary>
     public IReadOnlyList<PdfEmbeddedFile> EmbeddedFiles => EmbeddedFilesLazy().Value;
 
-    private Lazy<IReadOnlyList<PdfEmbeddedFile>>? _embeddedFiles;
+    private Once<IReadOnlyList<PdfEmbeddedFile>>? _embeddedFiles;
 
     private List<PdfEmbeddedFile> LoadEmbeddedFiles()
     {
@@ -168,7 +169,7 @@ public sealed partial class PdfDocument
     /// </summary>
     public IReadOnlyList<PdfJavaScript> JavaScript => JavaScriptLazy().Value;
 
-    private Lazy<IReadOnlyList<PdfJavaScript>>? _javaScript;
+    private Once<IReadOnlyList<PdfJavaScript>>? _javaScript;
 
     private List<PdfJavaScript> LoadJavaScript()
     {
@@ -193,7 +194,7 @@ public sealed partial class PdfDocument
     /// <summary>The optional content groups of <c>/OCProperties</c> with their default visibility; empty when the document has none.</summary>
     public IReadOnlyList<PdfOptionalContentGroup> OptionalContentGroups => OptionalContentLazy().Value;
 
-    private Lazy<IReadOnlyList<PdfOptionalContentGroup>>? _ocgs;
+    private Once<IReadOnlyList<PdfOptionalContentGroup>>? _ocgs;
 
     private List<PdfOptionalContentGroup> LoadOptionalContent()
     {

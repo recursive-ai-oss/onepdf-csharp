@@ -55,8 +55,17 @@ public sealed class PdfLimitException : PdfException
     /// <summary>Creates an exception with a message and an inner exception.</summary>
     public PdfLimitException(string message, Exception? innerException) : base(message, innerException) { }
 
-    // The object is over the limit by itself, so reading it again cannot succeed.
+    // The object is over a limit by itself, so reading it again cannot succeed.
     internal bool PerObject { get; init; }
+
+    // Set for the other refusal of a parsed object: more would be held than PdfLimits.MaxValues allows.
+    internal bool OverHeld { get; init; }
+
+    // How far into the source a refused object had been read, so that a scan can go on from there.
+    internal long ReadTo { get; set; }
+
+    // Refused only because of what else was held at that moment: nothing may remember it.
+    internal bool Passing => OverHeld && !PerObject;
 }
 
 /// <summary>The file or stream changed after the document was opened, so positions recorded at open are no longer valid.</summary>

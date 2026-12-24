@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 using System.Text;
 
 namespace OnePdf;
@@ -71,13 +72,13 @@ public sealed class PdfDestination
 public sealed class PdfAction
 {
     private readonly PdfDocument _doc;
-    private Lazy<PdfDestination?> _destination = null!;
+    private Once<PdfDestination?> _destination = null!;
 
     internal PdfAction(PdfDocument doc, PdfDictionary dictionary)
     {
         _doc = doc;
         Dictionary = dictionary;
-        _destination = new Lazy<PdfDestination?>(() =>
+        _destination = new Once<PdfDestination?>(() =>
         {
             PdfObject? target = (dictionary.GetRaw("SD") ?? dictionary.GetRaw("D")) is { } d ? doc.Resolve(d) : null;
             if (dictionary.GetName("S") is "GoToR" or "GoToE" && target is PdfString or PdfName)
@@ -88,7 +89,7 @@ public sealed class PdfAction
             }
 
             return doc.ResolveDestination(target, 0);
-        }, LazyThreadSafetyMode.ExecutionAndPublication);
+        });
     }
 
     /// <summary>The action dictionary.</summary>
@@ -154,7 +155,7 @@ public sealed class PdfAction
 
 public sealed partial class PdfDocument
 {
-    private Lazy<Dictionary<string, PdfObject>>? _namedDestinations;
+    private Once<Dictionary<string, PdfObject>>? _namedDestinations;
 
     /// <summary>The names of the document's named destinations (catalog <c>/Dests</c> and the <c>/Names</c> <c>/Dests</c> name tree), in no particular order.</summary>
     public IReadOnlyCollection<string> NamedDestinationNames => NamedDestinationsLazy().Value.Keys;

@@ -307,6 +307,144 @@ public class ValueLimitTests
     }
 
     [Fact]
+    public void GoingOnAfterTheHeldLimitDoesNotHoldMore()
+    {
+        using PdfDocument doc = PdfDocument.Open(
+            Packed(60, static i => i < 40 ? Array("0", 500) : "<< /A 1 >>", ""),
+            Limited(held: 4000));
+        var held = new List<PdfObject>();
+        int refused = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            try
+            {
+                held.Add(doc.GetObject(10 + i)!);
+            }
+            catch (PdfLimitException)
+            {
+                refused++;
+            }
+        }
+
+        // The limit, the slack before the first refusal, and no more however often the caller goes on.
+        Assert.InRange(held.Count, 8, 10);
+        Assert.Equal(40 - held.Count, refused);
+
+        for (int i = 40; i < 60; i++)
+        {
+            Assert.NotNull(doc.GetObject(10 + i));
+        }
+
+        // Once the objects are let go, large ones are read again.
+        held.Clear();
+        int read = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            try
+            {
+                Assert.Equal(500, Read(doc, 10 + i));
+                read++;
+            }
+            catch (PdfLimitException)
+            {
+            }
+        }
+
+        Assert.InRange(read, 38, 40);
+    }
+
+    [Fact]
+    public void AListRefusedForWhatWasHeldCanBeReadOnceItIsLetGo()
+    {
+        string fields = string.Concat(Enumerable.Range(10, 6).Select(static n => $"{n} 0 R "));
+        byte[] file = Packed(16, static i => i < 6 ? $"<< /FT /Tx /T (f{i}) /X {Array("0", 500)} >>" : Array("0", 500), $"/AcroForm << /Fields [{fields}] >>");
+        using PdfDocument doc = PdfDocument.Open(file, Limited(held: 4000));
+        var held = new List<PdfObject>();
+        Over(
+            () =>
+            {
+                for (int i = 6; i < 16; i++)
+                {
+                    held.Add(doc.GetObject(10 + i)!);
+                }
+            },
+            "MaxValues");
+        Over(() => _ = doc.Form, "MaxValues");
+
+        held.Clear();
+        PdfAcroForm? form = null;
+        for (int attempt = 0; attempt < 3 && form is null; attempt++)
+        {
+            try
+            {
+                form = doc.Form;
+            }
+            catch (PdfLimitException)
+            {
+            }
+        }
+
+        Assert.True(form is not null, "still refused");
+        Assert.Equal(6, form.AllFields.Count);
+    }
+
+    // A damaged file (no startxref) is repaired by scanning. Object 4 is never closed, so the reading of it runs into the
+    // header of the next object, at a different count for each length.
+    [Theory]
+    [InlineData(5)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(10)]
+    [InlineData(11)]
+    [InlineData(12)]
+    [InlineData(40)]
+    public void ARepairFindsTheObjectsBehindARefusedOne(int zeros)
+    {
+        var b = new PdfBuilder();
+        b.Write("4 0 obj\n[" + string.Concat(Enumerable.Repeat("0 ", zeros)) + "\n");
+        b.Obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        b.Write("5 0 obj\n[" + string.Concat(Enumerable.Repeat("0 ", zeros)) + "\n");
+        b.Obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        b.Write("6 0 obj\n[" + string.Concat(Enumerable.Repeat("0 ", zeros)) + "\n");
+        b.Obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>");
+        b.Write("trailer\n<< /Root 1 0 R >>\n%%EOF\n");
+
+        using PdfDocument doc = PdfDocument.Open(b.ToArray(), Limited(perObject: 10));
+        Assert.Equal(1, doc.PageCount);
+        Assert.Equal(200, doc.Pages[0].MediaBox.Width);
+        for (int number = 4; number <= 6; number++)
+        {
+            if (zeros > 10)
+            {
+                Over(() => doc.GetObject(number), "MaxValuesPerObject");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(100_000, 50)]
+    [InlineData(100_000, 1_000_000)]
+    [InlineData(1_000_000, 50_000)] // over the held limit by itself
+    public void ARepairReadsARefusedObjectOnce(int perObject, int held)
+    {
+        // Many lines that look like a header stand in comments inside one array.
+        var b = new PdfBuilder();
+        b.BasicPages();
+        b.Write("9 0 obj [\n" + string.Concat(Enumerable.Repeat("% 9 0 obj [\n", 300)) + string.Concat(Enumerable.Repeat("0 ", 200_000)) + "]\nendobj\n");
+        b.Write("trailer\n<< /Root 1 0 R >>\n%%EOF\n");
+        byte[] file = b.ToArray();
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        using PdfDocument doc = PdfDocument.Open(file, Limited(perObject, held));
+        Assert.Equal(1, doc.PageCount);
+        Assert.Contains(doc.Diagnostics, static d => d.ObjectNumber == 9 && d.Severity == PdfSeverity.Error);
+
+        // Read for every header it would be hundreds of times the 100,000 values.
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 100L << 20);
+    }
+
+    [Fact]
     public void AnUpdateWithAnObjectOverTheLimitIsNeverValid()
     {
         TestPki pki = TestPki.Shared;

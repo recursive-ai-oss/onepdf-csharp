@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 using System.Globalization;
 using System.Text;
 
@@ -134,7 +135,7 @@ public sealed partial class PdfDocument
     /// <summary>The page labels, or null when the document defines none.</summary>
     public PdfPageLabels? PageLabels => PageLabelsLazy().Value;
 
-    private Lazy<PdfPageLabels?>? _pageLabels;
+    private Once<PdfPageLabels?>? _pageLabels;
 
     private PdfPageLabels? LoadPageLabels()
     {

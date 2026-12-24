@@ -80,7 +80,7 @@ internal static class FontSupport
 
             return m.ToArray();
         }
-        catch (Exception ex) when (ex is PdfFormatException or PdfLimitException)
+        catch (Exception ex) when (ex is PdfFormatException or PdfLimitException { Passing: false })
         {
             ctx.Warn($"The {what} could not be decoded ({ex.Message}); ignored.");
             return null;

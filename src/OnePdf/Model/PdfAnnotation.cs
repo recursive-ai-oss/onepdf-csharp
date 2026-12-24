@@ -1,3 +1,4 @@
+using OnePdf.Internal;
 namespace OnePdf;
 
 /// <summary>Annotation flags (ISO 32000-2 Table 167).</summary>
@@ -58,18 +59,17 @@ public enum PdfAppearanceKind
 public sealed class PdfAnnotation
 {
     private readonly PdfDocument _doc;
-    private Lazy<PdfAction?> _action = null!;
-    private Lazy<PdfDestination?> _destination = null!;
+    private Once<PdfAction?> _action = null!;
+    private Once<PdfDestination?> _destination = null!;
 
     internal PdfAnnotation(PdfDocument doc, PdfPage page, PdfDictionary dictionary)
     {
         _doc = doc;
         Page = page;
         Dictionary = dictionary;
-        _action = new Lazy<PdfAction?>(() => dictionary.GetDictionary("A") is { } a ? new PdfAction(doc, a) : null, LazyThreadSafetyMode.ExecutionAndPublication);
-        _destination = new Lazy<PdfDestination?>(
-            () => dictionary.ContainsKey("Dest") ? doc.ResolveDestination(dictionary.Get("Dest"), 0) : Action?.Destination,
-            LazyThreadSafetyMode.ExecutionAndPublication);
+        _action = new Once<PdfAction?>(() => dictionary.GetDictionary("A") is { } a ? new PdfAction(doc, a) : null);
+        _destination = new Once<PdfDestination?>(
+            () => dictionary.ContainsKey("Dest") ? doc.ResolveDestination(dictionary.Get("Dest"), 0) : Action?.Destination);
     }
 
     /// <summary>The page the annotation is on.</summary>

@@ -5,7 +5,7 @@ namespace OnePdf;
 
 public sealed partial class PdfDocument
 {
-    private Lazy<PdfPageCollection>? _pages;
+    private Once<PdfPageCollection>? _pages;
 
     /// <summary>
     /// The pages, zero-based. The page tree is walked once, on first use, iteratively with cycle and limit protection
@@ -23,37 +23,36 @@ public sealed partial class PdfDocument
     public PdfDictionary? StructureTreeRoot => Catalog.GetDictionary("StructTreeRoot");
 
     // The lazies are made when first asked for: most documents are opened for a few of these, and each costs several allocations.
-    private const LazyThreadSafetyMode LazyMode = LazyThreadSafetyMode.ExecutionAndPublication;
 
-    private Lazy<PdfPageCollection> PagesLazy() =>
-        _pages ?? Interlocked.CompareExchange(ref _pages, new Lazy<PdfPageCollection>(() => new PdfPageCollection(this, WalkPages(Catalog, "document")), LazyMode), null) ?? _pages!;
+    private Once<PdfPageCollection> PagesLazy() =>
+        _pages ?? Interlocked.CompareExchange(ref _pages, new Once<PdfPageCollection>(() => new PdfPageCollection(this, WalkPages(Catalog, "document"))), null) ?? _pages!;
 
-    private Lazy<PdfPageLabels?> PageLabelsLazy() =>
-        _pageLabels ?? Interlocked.CompareExchange(ref _pageLabels, new Lazy<PdfPageLabels?>(LoadPageLabels, LazyMode), null) ?? _pageLabels!;
+    private Once<PdfPageLabels?> PageLabelsLazy() =>
+        _pageLabels ?? Interlocked.CompareExchange(ref _pageLabels, new Once<PdfPageLabels?>(LoadPageLabels), null) ?? _pageLabels!;
 
-    private Lazy<DocumentInfo> InfoLazy() =>
-        _info ?? Interlocked.CompareExchange(ref _info, new Lazy<DocumentInfo>(() => new DocumentInfo(Trailer.GetDictionary("Info") ?? new PdfDictionary(null)), LazyMode), null) ?? _info!;
+    private Once<DocumentInfo> InfoLazy() =>
+        _info ?? Interlocked.CompareExchange(ref _info, new Once<DocumentInfo>(() => new DocumentInfo(Trailer.GetDictionary("Info") ?? new PdfDictionary(null))), null) ?? _info!;
 
-    private Lazy<XmpMetadata?> XmpLazy() =>
-        _xmp ?? Interlocked.CompareExchange(ref _xmp, new Lazy<XmpMetadata?>(LoadXmp, LazyMode), null) ?? _xmp!;
+    private Once<XmpMetadata?> XmpLazy() =>
+        _xmp ?? Interlocked.CompareExchange(ref _xmp, new Once<XmpMetadata?>(LoadXmp), null) ?? _xmp!;
 
-    private Lazy<IReadOnlyList<PdfOutlineItem>> OutlineLazy() =>
-        _outline ?? Interlocked.CompareExchange(ref _outline, new Lazy<IReadOnlyList<PdfOutlineItem>>(LoadOutline, LazyMode), null) ?? _outline!;
+    private Once<IReadOnlyList<PdfOutlineItem>> OutlineLazy() =>
+        _outline ?? Interlocked.CompareExchange(ref _outline, new Once<IReadOnlyList<PdfOutlineItem>>(LoadOutline), null) ?? _outline!;
 
-    private Lazy<Dictionary<string, PdfObject>> NamedDestinationsLazy() =>
-        _namedDestinations ?? Interlocked.CompareExchange(ref _namedDestinations, new Lazy<Dictionary<string, PdfObject>>(LoadNamedDestinations, LazyMode), null) ?? _namedDestinations!;
+    private Once<Dictionary<string, PdfObject>> NamedDestinationsLazy() =>
+        _namedDestinations ?? Interlocked.CompareExchange(ref _namedDestinations, new Once<Dictionary<string, PdfObject>>(LoadNamedDestinations), null) ?? _namedDestinations!;
 
-    private Lazy<IReadOnlyList<PdfEmbeddedFile>> EmbeddedFilesLazy() =>
-        _embeddedFiles ?? Interlocked.CompareExchange(ref _embeddedFiles, new Lazy<IReadOnlyList<PdfEmbeddedFile>>(LoadEmbeddedFiles, LazyMode), null) ?? _embeddedFiles!;
+    private Once<IReadOnlyList<PdfEmbeddedFile>> EmbeddedFilesLazy() =>
+        _embeddedFiles ?? Interlocked.CompareExchange(ref _embeddedFiles, new Once<IReadOnlyList<PdfEmbeddedFile>>(LoadEmbeddedFiles), null) ?? _embeddedFiles!;
 
-    private Lazy<IReadOnlyList<PdfJavaScript>> JavaScriptLazy() =>
-        _javaScript ?? Interlocked.CompareExchange(ref _javaScript, new Lazy<IReadOnlyList<PdfJavaScript>>(LoadJavaScript, LazyMode), null) ?? _javaScript!;
+    private Once<IReadOnlyList<PdfJavaScript>> JavaScriptLazy() =>
+        _javaScript ?? Interlocked.CompareExchange(ref _javaScript, new Once<IReadOnlyList<PdfJavaScript>>(LoadJavaScript), null) ?? _javaScript!;
 
-    private Lazy<IReadOnlyList<PdfOptionalContentGroup>> OptionalContentLazy() =>
-        _ocgs ?? Interlocked.CompareExchange(ref _ocgs, new Lazy<IReadOnlyList<PdfOptionalContentGroup>>(LoadOptionalContent, LazyMode), null) ?? _ocgs!;
+    private Once<IReadOnlyList<PdfOptionalContentGroup>> OptionalContentLazy() =>
+        _ocgs ?? Interlocked.CompareExchange(ref _ocgs, new Once<IReadOnlyList<PdfOptionalContentGroup>>(LoadOptionalContent), null) ?? _ocgs!;
 
-    private Lazy<PdfAcroForm?> FormLazy() =>
-        _form ?? Interlocked.CompareExchange(ref _form, new Lazy<PdfAcroForm?>(LoadForm, LazyMode), null) ?? _form!;
+    private Once<PdfAcroForm?> FormLazy() =>
+        _form ?? Interlocked.CompareExchange(ref _form, new Once<PdfAcroForm?>(LoadForm), null) ?? _form!;
 
     private readonly record struct Inherited(PdfObject? Resources, PdfObject? MediaBox, PdfObject? CropBox, PdfObject? Rotate);
 

@@ -9,7 +9,7 @@ public sealed partial class PdfDocument
     private Dictionary<int, XrefEntry>? _merged;
     private long _bias;
     private long _headerOffset;
-    private readonly Lazy<ScanResult> _scan;
+    private readonly Once<ScanResult> _scan;
 
     internal ReadOnlyMemory<byte> ReadRange(long start, int length)
     {
@@ -185,7 +185,14 @@ public sealed partial class PdfDocument
         if (p is null)
         {
             _diag.Warn($"The cross-reference offset {e.A} does not point at the object; searching the file for it.", number, e.A);
-            if (_scan.Value.Objects.TryGetValue(number, out (long Offset, int Generation) loc)
+            bool scans = !_scan.IsValueCreated;
+            ScanResult scan = _scan.Value;
+            if (scans)
+            {
+                WorkMeter.Charge(scan.Work);
+            }
+
+            if (scan.Objects.TryGetValue(number, out (long Offset, int Generation) loc)
                 && ParseIndirectAt(loc.Offset, number, resolver, _diag) is { } found)
             {
                 p = found;
@@ -210,6 +217,13 @@ public sealed partial class PdfDocument
         try
         {
             return ParseIndirect(lx, position, expectedNumber, resolver, diag);
+        }
+        catch (PdfLimitException e) when (e.PerObject || e.OverHeld)
+        {
+            // Where the reading stands, not how far it looked ahead: an 'obj' keyword is never read as part of an
+            // object, so the header of one that follows is at or after this.
+            e.ReadTo = lx.Position;
+            throw;
         }
         finally
         {

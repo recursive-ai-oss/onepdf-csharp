@@ -78,6 +78,9 @@ internal sealed class ParsedObject
 /// <summary>Result of scanning a whole file for object headers (the last resort when cross-reference data fails).</summary>
 internal sealed class ScanResult
 {
+    /// <summary>The bytes read to make it, as a <see cref="WorkMeter"/> counts them.</summary>
+    public long Work { get; set; }
+
     public Dictionary<int, (long Offset, int Generation)> Objects { get; } = [];
 
     public List<(long Position, int Number)> ObjectStreams { get; } = [];
