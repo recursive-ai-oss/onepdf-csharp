@@ -89,21 +89,22 @@ public class AppendedBytesTests
 
     // Number 60 does not exist when signed. It may come into use unless the signed file could be read as meaning it.
     [Theory]
-    [InlineData("<< /Later 60 0 R >>", 0, true)]
-    [InlineData("<< /Later 60 1 R >>", 0, false)]
-    [InlineData("<< /Later 61 0 R >>", 1, true)]
-    [InlineData("<< /Later 60 0 R >>", 1, false)]
-    [InlineData("<< /Later 60 1 R >>", 1, false)]
-    public void ANumberBroughtIntoUse(string signedBody, int generation, bool accepted)
+    [InlineData("<< /Later 61 0 R >>", 0, null)]
+    [InlineData("<< /Later 61 0 R >>", 1, null)]
+    [InlineData("<< /Later 60 0 R >>", 0, "refers to a number that was not in use")]
+    [InlineData("<< /Later 60 1 R >>", 0, "under a generation number that readers may not match")]
+    [InlineData("<< /Later 60 0 R >>", 1, "under a generation number that readers may not match")]
+    [InlineData("<< /Later 60 1 R >>", 1, "under a generation number that readers may not match")]
+    public void ANumberBroughtIntoUse(string signedBody, int generation, string? refused)
     {
         byte[] file = Update(SignedWith(signedBody), [Object(60, generation, "<< /Note (x) >>")]);
-        if (accepted)
+        if (refused is null)
         {
             Accepted(file);
         }
         else
         {
-            Refused(file, "under a generation number that readers may not match");
+            Refused(file, refused);
         }
     }
 

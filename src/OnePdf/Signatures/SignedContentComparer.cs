@@ -86,6 +86,11 @@ internal sealed class SignedContentComparer
             gaveUp.Add(wrong);
         }
 
+        if (comparer._unfinished is { } unfinished)
+        {
+            gaveUp.Add(unfinished);
+        }
+
         alsoRead.UnionWith(later.AlsoRead);
         return complete ? comparer._differences.Values : null;
     }
@@ -173,15 +178,19 @@ internal sealed class SignedContentComparer
         return true;
     }
 
+    private string? _unfinished;
+
     // A value set on a field is judged for every field below it, and for every field of its name.
     private void CompareInheritedValues(PdfDictionary catalog)
     {
-        foreach ((int number, bool unchecked_) in _later.InheritedFills(_valueChanged, _judge.IsFieldLocked, _judge.Locks, _judge.LockNames))
+        foreach ((int number, bool unchecked_) in _later.InheritedFills(_judge.IsFieldLocked, _judge.Locks, _judge.LockNames))
         {
             Add(new SignedDifference(number >= 0 ? number : catalog.Reference?.Number ?? -1, PdfChangeCategory.FormFieldValue,
                 "a value was set on a field above this one or of its name" + (unchecked_ ? ", which could not be checked" : " and may not be given"),
                 unchecked_));
         }
+
+        _unfinished = _later.Unfinished;
     }
 
     private void CompareEncryption(PdfDocument signedDocument)

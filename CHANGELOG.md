@@ -12,7 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
-- Signature verification can now report a file as not valid when something was changed after signing and an object the check relies on can only be read by repairing it, or a form field has an entry of the wrong type.
+- Signature verification can now report a file as not valid when something was changed after signing and an object the check relies on can only be read by repairing it, a form field has an entry of the wrong type, an object was added that the signed file already referred to, or a permission, lock or signature reference entry cannot be read.
 
 ### Fixed
 

@@ -12,6 +12,20 @@ public sealed partial class PdfDocument
         public Dictionary<(int View, int Stream), (RepairKinds Found, int[] Offsets)> Streams { get; } = [];
 
         public Dictionary<(int View, int Stream, int Offset), RepairKinds> Members { get; } = [];
+
+        /// <summary>Numbers to look for in the references of what is read.</summary>
+        public HashSet<int>? Wanted { get; init; }
+
+        /// <summary>The first object read that refers to one of them, and the number it refers to.</summary>
+        public (int By, int To)? Referrer { get; private set; }
+
+        public Action<int>? Watch(int by) => Wanted is null ? null : to =>
+        {
+            if (Referrer is null && Wanted.Contains(to))
+            {
+                Referrer = (by, to);
+            }
+        };
     }
 
     /// <summary>Whether a view's cross-reference data has an object in use under this number.</summary>
@@ -46,7 +60,7 @@ public sealed partial class PdfDocument
             using (var source = new MemorySource(data.Data))
             using (var lexer = new Lexer(source, 0))
             {
-                var header = new StrictSyntax(lexer, data.First, Limits.MaxNestingDepth);
+                using var header = new StrictSyntax(lexer, data.First, Limits.MaxNestingDepth);
                 header.Header(ResolveChain(streamNumber, view) is PdfStream objects ? objects.Dictionary.GetInt("N", -1) : -1);
                 found |= header.Found;
                 WorkMeter.Charge(header.Position);
@@ -82,7 +96,7 @@ public sealed partial class PdfDocument
             long to = after < stream.Offsets.Length ? (long)data.First + stream.Offsets[after] : data.Data.Length;
             using var source = new MemorySource(data.Data);
             using var lexer = new Lexer(source, at);
-            var strict = new StrictSyntax(lexer, to, Limits.MaxNestingDepth);
+            using var strict = new StrictSyntax(lexer, to, Limits.MaxNestingDepth) { Referred = memo.Watch(number) };
             strict.Member(at);
             WorkMeter.Charge(strict.Position - at);
             memo.Members[(view, streamNumber, data.Offsets[index])] = member = strict.Found;
@@ -103,7 +117,7 @@ public sealed partial class PdfDocument
         {
             _source.EnsureUnchanged();
             using var lexer = new Lexer(_source, at);
-            var strict = new StrictSyntax(lexer, _source.Length, Limits.MaxNestingDepth);
+            using var strict = new StrictSyntax(lexer, _source.Length, Limits.MaxNestingDepth) { Referred = memo.Watch(number) };
             strict.IndirectObject(at, number, length => ResolveChain(length, view) is PdfInteger i ? i.Value : -1);
             WorkMeter.Charge(strict.Position - at); // Stream data that was skipped counts too: the scan is bounded by it.
             memo.Direct[(at, number)] = found = strict.Found;

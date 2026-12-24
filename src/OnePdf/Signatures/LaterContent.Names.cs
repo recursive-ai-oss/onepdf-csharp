@@ -97,6 +97,9 @@ internal sealed partial class LaterContent
     private sealed class NameTable
     {
         public readonly FullName Root = new();
+
+        // The objects a name was read from besides the fields: they have to be readable as written.
+        public required HashSet<int> Reads { get; init; }
         public readonly Dictionary<(FullName, string), FullName> Children = [];
         public readonly Dictionary<(PdfRevision, int), Title> Titles = [];
         public readonly ValuesSet Any = new();
@@ -291,6 +294,12 @@ internal sealed partial class LaterContent
 
             node.Open = true;
             WorkMeter.Charge(64);
+            _cutShort |= fields.Listers.TryGetValue(Identity(node.Dictionary), out List<PdfDictionary>? all) && all.Count > MaxNamesOrListers;
+            if (node.Dictionary.GetRaw("Parent") is PdfReference parent)
+            {
+                names.Reads.Add(parent.Number);
+            }
+
             uppers = Uppers(fields, node.Dictionary, out bool complete);
             node.Incomplete = !complete;
             stack.Push((node, uppers));
@@ -398,6 +407,8 @@ internal sealed partial class LaterContent
             FullName name = start;
             foreach (string part in parts)
             {
+                // Many fields may share one name, and each looks all of it up.
+                WorkMeter.Charge(16 + part.Length);
                 name = names.Extend(name, part);
             }
 
@@ -412,6 +423,11 @@ internal sealed partial class LaterContent
     private static Title TitleOf(PdfRevision rev, NameTable names, PdfDictionary d)
     {
         PdfObject? raw = d.GetRaw("T");
+        if (raw is PdfReference own)
+        {
+            names.Reads.Add(own.Number);
+        }
+
         (PdfRevision, int)? shared = raw is PdfReference r ? (rev, r.Number) : null;
         if (shared is { } key && names.Titles.TryGetValue(key, out Title known))
         {
@@ -705,15 +721,14 @@ internal sealed partial class LaterContent
     {
         if (Reach(_signed, forNames: true) is not { } signed || Reach(_current, forNames: true) is not { } current)
         {
-            yield return (-1, true);
+            _cutShort = true;
             yield break;
         }
 
-        var names = new NameTable();
+        var names = new NameTable { Reads = _alsoRead };
         CollectSets(names, signed, current);
         if (_nodes < 0)
         {
-            yield return (-1, true);
             yield break;
         }
 

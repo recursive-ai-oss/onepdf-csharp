@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace OnePdf.Internal;
@@ -49,9 +51,12 @@ internal enum RepairKinds
 /// The one strict check of how an object is written (ISO 32000-2 7.2, 7.3). It builds nothing and repairs nothing: it says
 /// what the forgiving <see cref="ObjectParser"/> would have to pass over. Nesting is kept on an explicit stack.
 /// </summary>
-internal sealed class StrictSyntax(Lexer lexer, long end, int maxDepth)
+internal sealed class StrictSyntax(Lexer lexer, long end, int maxDepth) : IDisposable
 {
     private const int MaxNumberLength = 32;
+
+    // For reading an entry again that lies far back: a jump there costs little.
+    private const int RereadWindow = 1024;
 
     private enum Kind
     {
@@ -82,6 +87,9 @@ internal sealed class StrictSyntax(Lexer lexer, long end, int maxDepth)
         public long KeyStart { get; set; }
 
         public long KeyEnd { get; set; }
+
+        // The tokens of a repeated key's first entry, hashed when the key first comes again.
+        public Dictionary<string, byte[]>? Firsts { get; set; }
     }
 
     private readonly long _end = Math.Min(end, lexer.Length);
@@ -91,10 +99,23 @@ internal sealed class StrictSyntax(Lexer lexer, long end, int maxDepth)
     private long _start;
     private long _lengthValue = -1;
     private int _lengthReference = -1;
+    private readonly Lexer _main = lexer;
+    private Lexer? _reader; // set while something far back is read again
+    private Lexer? _back;
+    private IncrementalHash? _hash;
 
     public RepairKinds Found { get; private set; }
 
     public long Position { get; private set; }
+
+    /// <summary>Told the object number of each reference a value holds.</summary>
+    public Action<int>? Referred { get; init; }
+
+    public void Dispose()
+    {
+        _back?.Dispose();
+        _hash?.Dispose();
+    }
 
     /// <summary>Checks <c>n g obj ... endobj</c> at <paramref name="at"/>.</summary>
     /// <param name="at">Where the cross-reference data puts the object.</param>
@@ -240,6 +261,7 @@ internal sealed class StrictSyntax(Lexer lexer, long end, int maxDepth)
                 if (Next() == Kind.Integer && _integer <= 65535 && Next() == Kind.Word && _text == "R" && number <= int.MaxValue)
                 {
                     reference = true;
+                    Referred?.Invoke((int)number);
                 }
                 else
                 {
@@ -343,47 +365,67 @@ internal sealed class StrictSyntax(Lexer lexer, long end, int maxDepth)
 
         level.Key = null;
         var entry = new Entry(level.KeyStart, level.KeyEnd, Position);
-        if (!level.Entries!.TryAdd(key, entry) && !SameTokens(level.Entries[key], entry))
+
+        // Once two entries have differed, no further pair can change what is found.
+        if (!level.Entries!.TryAdd(key, entry) && (Found & RepairKinds.DuplicateKey) == 0 && !SameAsFirst(level, key, entry))
         {
             Found |= RepairKinds.DuplicateKey;
         }
     }
 
-    private bool SameTokens(Entry a, Entry b)
+    // However often a key is repeated, its first entry is read again only once.
+    private bool SameAsFirst(Level level, string key, Entry entry)
+    {
+        level.Firsts ??= new(StringComparer.Ordinal);
+        if (!level.Firsts.TryGetValue(key, out byte[]? first))
+        {
+            _reader = _back ??= _main.Another(RereadWindow);
+            level.Firsts[key] = first = HashTokens(level.Entries![key]);
+            _reader = null;
+        }
+
+        return HashTokens(entry).AsSpan().SequenceEqual(first);
+    }
+
+    // A hash of the tokens of an entry, each with its length: what stands between them does not count.
+    private byte[] HashTokens(Entry entry)
     {
         long at = Position;
         RepairKinds found = Found;
-        long i = a.KeyStart, j = b.KeyStart;
-        bool same = a.KeyEnd - a.KeyStart == b.KeyEnd - b.KeyStart;
-        while (same && i < a.ValueEnd && j < b.ValueEnd)
+        _hash ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> buffer = stackalloc byte[256];
+        int used = 0;
+        for (long i = entry.KeyStart; i < entry.ValueEnd; i = Position)
         {
-            long iEnd = TokenEnd(ref i), jEnd = TokenEnd(ref j);
-            same = iEnd - i == jEnd - j;
-            for (long k = 0; same && k < iEnd - i; k++)
+            Position = i;
+            Next();
+            if (used > buffer.Length - sizeof(long))
             {
-                same = Peek(i + k) == Peek(j + k);
+                _hash.AppendData(buffer[..used]);
+                used = 0;
             }
 
-            i = iEnd;
-            j = jEnd;
+            BinaryPrimitives.WriteInt64LittleEndian(buffer[used..], Position - _start);
+            used += sizeof(long);
+            for (long k = _start; k < Position; k++)
+            {
+                if (used == buffer.Length)
+                {
+                    _hash.AppendData(buffer);
+                    used = 0;
+                }
+
+                buffer[used++] = (byte)Peek(k);
+            }
         }
 
-        same &= i >= a.ValueEnd && j >= b.ValueEnd;
+        _hash.AppendData(buffer[..used]);
         Position = at;
         Found = found;
-        return same;
+        return _hash.GetHashAndReset();
     }
 
-    // Moves 'start' to the next token and returns where that ends.
-    private long TokenEnd(ref long start)
-    {
-        Position = start;
-        Next();
-        start = _start;
-        return Position;
-    }
-
-    private int Peek(long at) => at < _end ? lexer.ByteAt(at) : -1;
+    private int Peek(long at) => at < _end ? (_reader ?? _main).ByteAt(at) : -1;
 
     private void SkipSpace()
     {

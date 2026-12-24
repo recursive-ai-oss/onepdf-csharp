@@ -181,8 +181,11 @@ form filling and signing, 3 also annotations. A field lock's `/P` can lower it. 
   earlier signature: `All`, `Include` or `Exclude` with field names. A name in an `Include` list also covers the
   fields below it. A change to a locked field is not allowed whatever the level. A `/Fields` list that cannot be read in full
   (not an array, a name that is not a string, or more than 100,000 names) locks every field. So does a `/Lock` or
-  FieldMDP transform that does not say what it locks (no `/Action` of the three, or a `/Lock` that is not a dictionary). Where such
-  a dictionary or a DocMDP transform has a `/P` that is not an integer, a changed file is `Unknown`.
+  FieldMDP transform that does not say what it locks (no `/Action` of the three, or a `/Lock` that is not a dictionary).
+- **What limits changes has to be readable.** A changed file is `Unknown` where a `/P` of a DocMDP or FieldMDP transform or of a
+  `/Lock` is not 1, 2 or 3; where `/Lock`, the catalog's `/Perms` or its `/DocMDP` is not a dictionary; or where `/Reference` is
+  not an array of dictionaries whose `/TransformMethod` is a name and `/TransformParams` a dictionary, with, for those two
+  methods, a name as `/Action` and an array of strings as `/Fields`. A missing entry is not affected.
 
 #### What counts as showing nothing
 

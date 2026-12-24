@@ -165,6 +165,7 @@ public sealed class PdfSignature
     private void ReadReferences()
     {
         NoteHolders(Dictionary, "Reference");
+        PermissionUnreadable |= IsUnreadableReference(Dictionary);
         PdfObject? refs = Dictionary.Get("Reference");
         if (refs is PdfArray arr)
         {
@@ -179,11 +180,6 @@ public sealed class PdfSignature
                 string? method = r.GetName("TransformMethod");
                 PdfDictionary? p = r.GetDictionary("TransformParams");
                 Note(r.GetRaw("TransformParams"));
-                if (method is "DocMDP" or "FieldMDP")
-                {
-                    PermissionUnreadable |= IsUnreadablePermission(p);
-                }
-
                 if (method == "FieldMDP" && !HasLockAction(p))
                 {
                     LocksEveryField = true;
@@ -205,7 +201,7 @@ public sealed class PdfSignature
             NoteHolders(field, "Lock");
             var lockDict = written as PdfDictionary;
             LocksEveryField |= !HasLockAction(lockDict);
-            PermissionUnreadable |= IsUnreadablePermission(lockDict);
+            PermissionUnreadable |= lockDict is null || IsUnreadablePermission(lockDict);
             if (lockDict is not null)
             {
                 FieldLock = ReadLock(lockDict, true);
@@ -222,7 +218,7 @@ public sealed class PdfSignature
     // A lock that does not say which fields it means: every field counts as locked. FieldLock stays what can be read.
     internal bool LocksEveryField { get; private set; }
 
-    // A /P that is there and is no integer: which changes are permitted cannot be told.
+    // Something that limits later changes is there and cannot be read: which changes are permitted cannot be told.
     internal bool PermissionUnreadable { get; private set; }
 
     // The numbered objects that hold this signature's locks and permissions.
@@ -248,7 +244,59 @@ public sealed class PdfSignature
 
     private static bool HasLockAction(PdfDictionary? d) => d?.GetName("Action") is "Include" or "Exclude" or "All";
 
-    internal static bool IsUnreadablePermission(PdfDictionary? d) => d?.Get("P") is not (null or PdfNull or PdfInteger);
+    // ISO 32000-2 Tables 236 and 257: a level is 1, 2 or 3.
+    private static bool IsUnreadablePermission(PdfDictionary? d) => d?.Get("P") is not (null or PdfNull or PdfInteger { Value: >= 1 and <= 3 });
+
+    // Whether the signature's /Reference, or what stands in it, is not of the type it has to be (ISO 32000-2 Table 253). The /P of
+    // usage rights is a boolean, so levels and field lists are only looked at for the two methods that limit changes.
+    internal static bool IsUnreadableReference(PdfDictionary signature)
+    {
+        static bool Is<T>(PdfDictionary d, string key)
+            where T : PdfObject => d.Get(key) is null or PdfNull or T;
+
+        if (signature.Get("Reference") is not { } written || written is PdfNull)
+        {
+            return false;
+        }
+
+        if (written is not PdfArray references)
+        {
+            return true;
+        }
+
+        Internal.WorkMeter.Charge(16L * references.Count);
+        for (int i = 0; i < references.Count; i++)
+        {
+            if (references[i] is not PdfDictionary r || !Is<PdfName>(r, "TransformMethod") || !Is<PdfDictionary>(r, "TransformParams"))
+            {
+                return true;
+            }
+
+            if (r.GetName("TransformMethod") is not ("DocMDP" or "FieldMDP") || r.GetDictionary("TransformParams") is not { } p)
+            {
+                continue;
+            }
+
+            if (IsUnreadablePermission(p) || !Is<PdfName>(p, "Action") || !Is<PdfArray>(p, "Fields"))
+            {
+                return true;
+            }
+
+            if (p.Get("Fields") is PdfArray fields)
+            {
+                Internal.WorkMeter.Charge(16L * fields.Count);
+                for (int k = 0; k < fields.Count; k++)
+                {
+                    if (fields[k] is not PdfString)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
 
     internal static int ClampLevel(long p) => p is >= 1 and <= 3 ? (int)p : 2;
 

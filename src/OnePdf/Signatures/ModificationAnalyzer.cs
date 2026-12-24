@@ -522,28 +522,29 @@ internal static class ModificationAnalyzer
 
     private static bool IsUnreadable(PdfObject o) => o is PdfName name && name.Value.StartsWith(UnreadablePrefix, StringComparison.Ordinal);
 
-    private const string UnreadablePermission = "a permission level cannot be read: its /P is not an integer";
+    private const string UnreadablePermission = "what limits later changes cannot be read: a /P, /Lock, /Reference or /Perms is not what it has to be";
 
     private static readonly PdfSignatureLock EveryField = new(PdfLockAction.All, [], null);
 
-    // Whether the certifying signature that /Perms names has a DocMDP transform with a /P that is no integer.
+    // Whether /Perms, the certifying signature it names, or that signature's references cannot be read.
     private static bool DocMdpPermissionUnreadable(PdfRevision rev)
     {
-        if (rev.Catalog?.GetDictionary("Perms")?.GetDictionary("DocMDP") is not { } sd || sd.Get("Reference") is not PdfArray refs)
+        if (rev.Catalog?.Get("Perms") is not { } written || written is PdfNull)
         {
             return false;
         }
 
-        for (int i = 0; i < Math.Min(refs.Count, MaxReferences); i++)
+        if (written is not PdfDictionary perms)
         {
-            if (refs[i] is PdfDictionary t && t.GetName("TransformMethod") == "DocMDP"
-                && PdfSignature.IsUnreadablePermission(t.GetDictionary("TransformParams")))
-            {
-                return true;
-            }
+            return true;
         }
 
-        return false;
+        return perms.Get("DocMDP") switch
+        {
+            null or PdfNull => false,
+            PdfDictionary signature => PdfSignature.IsUnreadableReference(signature),
+            _ => true,
+        };
     }
 
     internal static int? DocMdpLevel(PdfRevision rev)
@@ -711,7 +712,7 @@ internal static class ModificationAnalyzer
 
     // ---- Structural equality --------------------------------------------------------------------------------------------
 
-    internal static bool DeepEqual(PdfObject a, PdfObject b)
+    internal static bool DeepEqual(PdfObject a, PdfObject b, bool paid = false)
     {
         var stack = new Stack<(PdfObject A, PdfObject B)>();
         stack.Push((a, b));
@@ -727,6 +728,11 @@ internal static class ModificationAnalyzer
             if (ReferenceEquals(x, y))
             {
                 continue;
+            }
+
+            if (paid)
+            {
+                WorkMeter.Charge(Size(x));
             }
 
             switch (x)
@@ -802,6 +808,11 @@ internal static class ModificationAnalyzer
 
                     try
                     {
+                        if (paid)
+                        {
+                            WorkMeter.Charge(tx.GetRawBytes().Length);
+                        }
+
                         if (!tx.GetRawBytes().Span.SequenceEqual(ty.GetRawBytes().Span))
                         {
                             return false;
@@ -820,6 +831,17 @@ internal static class ModificationAnalyzer
 
         return true;
     }
+
+    // About what it costs to compare one object, its items not counted.
+    private static long Size(PdfObject o) => o switch
+    {
+        PdfString s => 16 + s.Bytes.Length,
+        PdfName n => 16 + n.Value.Length,
+        PdfArray a => 16 + (16L * a.Count),
+        PdfDictionary d => 16 + (16L * d.Count),
+        PdfStream s => 16 + (16L * s.Dictionary.Count),
+        _ => 16,
+    };
 
     private static bool PushDictionary(PdfDictionary a, PdfDictionary b, Stack<(PdfObject, PdfObject)> stack)
     {
@@ -1494,6 +1516,7 @@ internal static class ModificationAnalyzer
 
             for (int i = 0; i < _locks.Count; i++)
             {
+                WorkMeter.Charge(16 + field.Length);
                 PdfSignatureLock l = _locks[i];
                 if (l.Action == PdfLockAction.All || l.Unreadable || (l.Action == PdfLockAction.Include && Covers(_lockFields[i], field))
                     || (l.Action == PdfLockAction.Exclude && !_lockFields[i].Contains(field)))

@@ -17,7 +17,7 @@ internal sealed class RepairCheck
     private const int MaxFieldDepth = 32;
 
     // The entries a judgement about a field reads; what they hold in objects of their own is relied on with the field.
-    private static readonly string[] JudgedEntries = ["V", "RV", "I", "Ff", "FT", "Kids", "Parent", "AP", "DA", "MaxLen", "Opt", "Q"];
+    private static readonly string[] JudgedEntries = ["T", "V", "RV", "I", "Ff", "FT", "Kids", "Parent", "AP", "DA", "MaxLen", "Opt", "Q"];
 
     private readonly PdfRevision _revision;
     private readonly IReadOnlySet<int> _changed;
@@ -27,6 +27,7 @@ internal sealed class RepairCheck
     private readonly Dictionary<object, (List<int> Held, bool Changed)> _held = [];
     private readonly Dictionary<int, (List<int> Listed, bool Changed)> _inside = [];
     private readonly HashSet<int> _expanded = [];
+    private readonly HashSet<object> _reliedFields = [];
 
     private RepairCheck(PdfRevision revision, IReadOnlySet<int> changed, CancellationToken ct)
     {
@@ -49,12 +50,29 @@ internal sealed class RepairCheck
         check._relied.UnionWith(before._relied);
         check._relied.UnionWith(alsoRead);
 
-        var signedMemo = new PdfDocument.StrictMemo();
-        var memo = new PdfDocument.StrictMemo();
         int asSigned = signed.Revisions[^1].View;
+
+        // The numbers an update brought into use that the signed revision did not use. A signed reference to one of them
+        // pointed nowhere when signed (ISO 32000-2 7.3.10) and now leads to an object, so what holds it reads differently.
+        var added = new HashSet<int>();
+        foreach (int n in check._relied)
+        {
+            ct.ThrowIfCancellationRequested();
+            WorkMeter.Charge(4L * (revs.Count - r)); // each later update is asked about each object
+            for (int k = r + 1; k < revs.Count; k++)
+            {
+                if (revs[k].Changes(n) && doc.IsInUse(n, revs[k].View) && !signed.IsInUse(n, asSigned))
+                {
+                    added.Add(n);
+                    break;
+                }
+            }
+        }
+
+        var signedMemo = new PdfDocument.StrictMemo { Wanted = added.Count > 0 ? added : null };
+        var memo = new PdfDocument.StrictMemo();
         var found = new RepairKinds[2];
         var first = new int[2];
-        bool added = false;
         void Note(int which, int number, RepairKinds kinds)
         {
             kinds &= ~Tolerated;
@@ -74,12 +92,12 @@ internal sealed class RepairCheck
                 if (revs[k].Changes(n))
                 {
                     Note(0, n, doc.CheckWriting(n, revs[k].View, memo));
-                    added |= doc.IsInUse(n, revs[k].View) && !signed.IsInUse(n, asSigned);
                 }
             }
         }
 
-        if (added)
+        // Every object of the signed revision is read for this, whether anything leads to it or not.
+        if (added.Count > 0)
         {
             foreach (int n in signed.NumbersInUse)
             {
@@ -92,6 +110,12 @@ internal sealed class RepairCheck
         }
 
         var why = new List<string>();
+        if ((signedMemo.Referrer ?? InTrailer(signed.Trailer, added, ct)) is { } referrer)
+        {
+            string by = referrer.By < 0 ? "the trailer" : $"object {referrer.By}";
+            why.Add($"the signed revision refers to a number that was not in use when signed and now is ({by} refers to object {referrer.To})");
+        }
+
         if (found[0] != RepairKinds.None)
         {
             why.Add($"an object the check relies on can only be read with repair (object {first[0]}; {found[0]})");
@@ -103,6 +127,45 @@ internal sealed class RepairCheck
         }
 
         return why;
+    }
+
+    // The trailer is no object, so it is looked through apart. By is -1.
+    private static (int By, int To)? InTrailer(PdfDictionary trailer, HashSet<int> wanted, CancellationToken ct)
+    {
+        if (wanted.Count == 0)
+        {
+            return null;
+        }
+
+        var work = new Stack<PdfObject>();
+        work.Push(trailer);
+        while (work.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            switch (work.Pop())
+            {
+                case PdfReference r when wanted.Contains(r.Number):
+                    return (-1, r.Number);
+                case PdfArray a:
+                    Charge(a.Count);
+                    for (int i = 0; i < a.Count; i++)
+                    {
+                        work.Push(a.GetRaw(i));
+                    }
+
+                    break;
+                case PdfDictionary d:
+                    Charge(d.Count);
+                    foreach (KeyValuePair<string, PdfObject> entry in d.Entries)
+                    {
+                        work.Push(entry.Value);
+                    }
+
+                    break;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Whether an entry of the form that counts for every field may have changed after signing.</summary>
@@ -205,7 +268,15 @@ internal sealed class RepairCheck
         while (work.Count > 0)
         {
             _ct.ThrowIfCancellationRequested();
-            PdfObject? o = Resolve(work.Pop());
+            PdfObject raw = work.Pop();
+            PdfObject? o = Resolve(raw);
+
+            // A list of its own object is gone through once, however often it is named.
+            if (o is PdfArray && raw is PdfReference named && !seen.Add((typeof(PdfArray), named.Number)))
+            {
+                continue;
+            }
+
             if (o is PdfArray list)
             {
                 Charge(list.Count);
@@ -280,8 +351,14 @@ internal sealed class RepairCheck
 
     private bool IsChanged(PdfDictionary d) => (d.Reference is { } r && _changed.Contains(r.Number)) || Held(d).Changed;
 
+    // Once for each field, however many fields lie below it: it may hold long lists.
     private void Rely(PdfDictionary d)
     {
+        if (!_reliedFields.Add(Identity(d)))
+        {
+            return;
+        }
+
         if (d.Reference is { } r)
         {
             _relied.Add(r.Number);

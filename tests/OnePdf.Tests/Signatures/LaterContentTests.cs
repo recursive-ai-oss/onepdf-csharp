@@ -172,7 +172,7 @@ public partial class LaterContentTests
     }
 
     [Fact]
-    public void ValueOfTheWrongTypeIsNotChecked() => Expect(Verdict.Unchecked, Update(Signed(), (9, Text("Other", "/V /Alice"))));
+    public void ValueOfTheWrongTypeIsNotChecked() => ExpectUnknownWithTheOption(Update(Signed(), (9, Text("Other", "/V /Alice"))));
 
     [Fact]
     public void AppearanceChangedWithoutAValueIsNotChecked() =>

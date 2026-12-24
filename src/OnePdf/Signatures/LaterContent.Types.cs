@@ -88,7 +88,60 @@ internal sealed partial class LaterContent
             {
                 yield return (number, "DA");
             }
+
+            if (Get(rev, d, "V") is { } value and not PdfNull && !IsValueOfType(rev, value, TypeAbove(fields, d)))
+            {
+                yield return (number, "V");
+            }
         }
+    }
+
+    // The nearest /FT from the dictionary up, by /Parent or else by the field that lists it.
+    private static string? TypeAbove(Fields fields, PdfDictionary d)
+    {
+        PdfDictionary? current = d;
+        for (int i = 0; current is not null && i < MaxNameChain; i++)
+        {
+            if (Name(fields.Revision, current, "FT") is { } type)
+            {
+                return type;
+            }
+
+            current = Get(fields.Revision, current, "Parent") as PdfDictionary
+                ?? (fields.Listers.TryGetValue(Identity(current), out List<PdfDictionary>? listers) ? listers[0] : null);
+        }
+
+        return null;
+    }
+
+    // ISO 32000-2 12.7.5: what a value may be for each type of field. A button's value is also taken as a string, as some
+    // software writes it.
+    private static bool IsValueOfType(PdfRevision rev, PdfObject value, string? type) => type switch
+    {
+        "Tx" => value is PdfString or PdfStream,
+        "Ch" => value is PdfString || IsStringList(rev, value),
+        "Btn" => value is PdfName or PdfString,
+        "Sig" => value is PdfDictionary,
+        _ => value is PdfString or PdfStream or PdfName or PdfDictionary || IsStringList(rev, value),
+    };
+
+    private static bool IsStringList(PdfRevision rev, PdfObject value)
+    {
+        if (value is not PdfArray a)
+        {
+            return false;
+        }
+
+        WorkMeter.Charge(16L * a.Count); // many fields may share one list
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (rev.Resolve(a.GetRaw(i)) is not PdfString)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool HoldsDictionaries(PdfRevision rev, PdfArray? kids)

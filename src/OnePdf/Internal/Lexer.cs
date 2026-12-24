@@ -53,17 +53,20 @@ internal sealed class Lexer : IDisposable
     private readonly ReadOnlyMemory<byte> _mem;
     private readonly bool _inMemory;
 
-    public Lexer(IPdfSource source, long position = 0)
+    public Lexer(IPdfSource source, long position = 0, int window = WindowSize)
     {
         _source = source;
         _length = source.Length;
         _inMemory = source.TryGetMemory(out _mem);
-        _buf = ArrayPool<byte>.Shared.Rent((int)Math.Min(WindowSize, Math.Max(16, _length)));
+        _buf = ArrayPool<byte>.Shared.Rent((int)Math.Min(window, Math.Max(16, _length)));
 
         Position = position;
     }
 
     public long Position { get; set; }
+
+    /// <summary>A second reader of the same data, with a window of its own.</summary>
+    public Lexer Another(int window) => new(_source, 0, window);
 
     public long Length => _length;
 

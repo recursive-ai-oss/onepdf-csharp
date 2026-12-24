@@ -62,6 +62,15 @@ internal sealed partial class LaterContent
 
     private sealed record ValueSet(PdfObject? Value, bool FitsText, bool FitsChoice);
 
+    private bool _cutShort; // some fields were not followed to the end
+    private readonly Dictionary<object, bool> _showedNothing = [];
+
+    /// <summary>
+    /// Why the values set on fields could not be judged for every field they reach; null when they could. A limit that was
+    /// reached leaves open what was not looked at, so the result cannot rest on what was.
+    /// </summary>
+    public string? Unfinished => _cutShort || _nodes < 0 ? "the fields cannot all be compared: a limit was reached" : null;
+
     public LaterContent(PdfDocument doc, PdfRevision signed, PdfRevision current, IReadOnlyList<PdfRevision> revs, PdfSignatureVerifyOptions options, SignatureChecks checks, CancellationToken ct)
     {
         _checks = checks;
@@ -718,27 +727,26 @@ internal sealed partial class LaterContent
     /// The signed fields and widgets that may not take a value an update set, changed or removed: those below the field it is set
     /// on, and those of the same full name or below that name. Each with the number of the object, and whether that is only not
     /// checked rather than not allowed. A value of its own does not take a field out, and new names are the business of the rules
-    /// for additions. The fields below are
-    /// judged only where a signed field changed its value. Ends with number -1 when the fields cannot be read completely.
+    /// for additions, except that the value of a new field counts for the signed fields it lists. Ends with number -1 where
+    /// fields are nested too deeply; where a limit stopped the work, <see cref="Unfinished"/> says so.
     /// </summary>
-    public IEnumerable<(int Number, bool Unchecked)> InheritedFills(bool below, Func<PdfDictionary, bool> isLocked,
+    public IEnumerable<(int Number, bool Unchecked)> InheritedFills(Func<PdfDictionary, bool> isLocked,
         IReadOnlyList<PdfSignatureLock> locks, IReadOnlyList<HashSet<string>> lockNames) =>
-        (below ? FillsBelow(isLocked) : []).Concat(SameNameFills(locks, lockNames));
+        FillsBelow(isLocked).Concat(SameNameFills(locks, lockNames));
 
     private IEnumerable<(int Number, bool Unchecked)> FillsBelow(Func<PdfDictionary, bool> isLocked)
     {
         if (Reach(_current, forNames: false) is not { } fields)
         {
-            yield return (-1, true);
+            _cutShort = true;
             yield break;
         }
 
-        var listedUnder = fields.Listers.ToDictionary(static l => l.Key, static l => l.Value[0]);
         bool read = true;
         foreach (PdfDictionary d in fields.Reached)
         {
             _ct.ThrowIfCancellationRequested();
-            if (!IsWidget(_current, d) || (Get(_current, d, "Parent") is null or PdfNull && !listedUnder.ContainsKey(Identity(d))))
+            if (!IsWidget(_current, d) || (Get(_current, d, "Parent") is null or PdfNull && !fields.Listers.ContainsKey(Identity(d))))
             {
                 continue;
             }
@@ -747,17 +755,15 @@ internal sealed partial class LaterContent
             {
                 read = false;
             }
-            else if (InheritedFill(d, listedUnder, isLocked) is { } finding)
+            else if (InheritedFill(d, fields.Listers, isLocked) is { } finding)
             {
                 yield return finding;
             }
-
-            read &= _nodes >= 0;
         }
 
         if (!read)
         {
-            yield return (-1, true);
+            yield return (-1, true); // nested too deeply to be followed
         }
     }
 
@@ -765,7 +771,8 @@ internal sealed partial class LaterContent
     public bool SetsValueEntry(PdfDictionary signed, PdfDictionary current) =>
         Array.Exists(ValueEntries, k => !Same(Get(_signed, signed, k), Get(_current, current, k)));
 
-    private static bool Same(PdfObject? a, PdfObject? b) => a is null || b is null ? a is null && b is null : ModificationAnalyzer.DeepEqual(a, b);
+    // Many fields may share what they hold, so each comparison is paid for.
+    private static bool Same(PdfObject? a, PdfObject? b) => a is null || b is null ? a is null && b is null : ModificationAnalyzer.DeepEqual(a, b, paid: true);
 
     // What an update set on a numbered field, or null when it left the value as signed. Read once however many fields are below.
     private ValueSet? ValueSetOn(PdfDictionary field)
@@ -794,7 +801,7 @@ internal sealed partial class LaterContent
     private static object Identity(PdfDictionary d) => d.Reference is { } r ? r.Number : d;
 
     // The dictionary itself and every field above it, by /Parent and by the lists that name it; null when that goes too far.
-    private List<PdfDictionary>? Above(PdfDictionary node, Dictionary<object, PdfDictionary> listedUnder)
+    private List<PdfDictionary>? Above(PdfDictionary node, Dictionary<object, List<PdfDictionary>> listedUnder)
     {
         var chain = new List<PdfDictionary> { node };
         var seen = new HashSet<object> { Identity(node) };
@@ -811,9 +818,16 @@ internal sealed partial class LaterContent
                 chain.Add(parent);
             }
 
-            if (listedUnder.TryGetValue(Identity(chain[i]), out PdfDictionary? lister) && seen.Add(Identity(lister)))
+            if (listedUnder.TryGetValue(Identity(chain[i]), out List<PdfDictionary>? listers))
             {
-                chain.Add(lister);
+                _cutShort |= listers.Count > MaxNamesOrListers;
+                foreach (PdfDictionary lister in listers)
+                {
+                    if (seen.Add(Identity(lister)))
+                    {
+                        chain.Add(lister);
+                    }
+                }
             }
         }
 
@@ -823,11 +837,12 @@ internal sealed partial class LaterContent
     // ISO 32000-2 12.7.4.1 gives a field's own entry precedence over one above it, but not every reader goes by that. So a value
     // set on a field is judged for every field below it, one with a value of its own included, and where the dictionaries on the
     // way up disagree about what the field is, the stricter of them counts.
-    private (int Number, bool Unchecked)? InheritedFill(PdfDictionary node, Dictionary<object, PdfDictionary> listedUnder, Func<PdfDictionary, bool> isLocked)
+    private (int Number, bool Unchecked)? InheritedFill(PdfDictionary node, Dictionary<object, List<PdfDictionary>> listedUnder, Func<PdfDictionary, bool> isLocked)
     {
         if (Above(node, listedUnder) is not { } chain)
         {
-            return (-1, true);
+            _cutShort = true;
+            return null;
         }
 
         // A dictionary written directly in a list has no number of its own: what it held is what the field around it held.
@@ -892,7 +907,18 @@ internal sealed partial class LaterContent
     }
 
     // A field counts as empty only when it also showed nothing: every appearance of it and of its widgets paints nothing.
+    // Asked once for each field, however many widgets lie below it.
     private bool ShowedNothing(PdfDictionary field)
+    {
+        if (!_showedNothing.TryGetValue(Identity(field), out bool nothing))
+        {
+            _showedNothing[Identity(field)] = nothing = ShowedNothingBelow(field);
+        }
+
+        return nothing;
+    }
+
+    private bool ShowedNothingBelow(PdfDictionary field)
     {
         var stack = new Stack<PdfDictionary>();
         var seen = new HashSet<PdfDictionary>();
@@ -944,7 +970,7 @@ internal sealed partial class LaterContent
     private bool PaintsNothingUnnoted(PdfRevision rev, PdfDictionary d) => Get(rev, d, "AP") switch
     {
         null => true,
-        PdfDictionary ap => ap.Keys.All(k => Streams(rev, Get(rev, ap, k)).All(s => Passes(rev, s, AppearanceReader.Nothing))),
+        PdfDictionary ap when Paid(ap.Count) => ap.Keys.All(k => Streams(rev, Get(rev, ap, k)).All(s => Passes(rev, s, AppearanceReader.Nothing))),
         _ => false,
     };
 
@@ -1126,7 +1152,7 @@ internal sealed partial class LaterContent
     private bool Fits(string? type, PdfObject? value) => value is null || type switch
     {
         "Tx" => value is PdfString or PdfStream,
-        "Ch" => value is PdfString || (value is PdfArray a && a.Count <= LaterContentLimits.MaxNodes
+        "Ch" => value is PdfString || (value is PdfArray a && a.Count <= LaterContentLimits.MaxNodes && Paid(a.Count)
             && Enumerable.Range(0, a.Count).All(i => _current.Resolve(a.GetRaw(i)) is PdfString)),
         _ => false,
     };
@@ -1460,10 +1486,17 @@ internal sealed partial class LaterContent
         Get(rev, d, key) is PdfDictionary entries ? entries.Keys.Take(LaterContentLimits.MaxForms).Select(name => Get(rev, entries, name)) : [];
 
     // One appearance stream, or a dictionary of one per state.
+    // Charges a walk through a list that many fields may share; always true.
+    private static bool Paid(int entries)
+    {
+        WorkMeter.Charge(16L * entries);
+        return true;
+    }
+
     private static IEnumerable<PdfStream> Streams(PdfRevision rev, PdfObject? entry) => entry switch
     {
         PdfStream stream => [stream],
-        PdfDictionary states => states.Keys.Select(state => Get(rev, states, state)).OfType<PdfStream>(),
+        PdfDictionary states when Paid(states.Count) => states.Keys.Select(state => Get(rev, states, state)).OfType<PdfStream>(),
         _ => [],
     };
 

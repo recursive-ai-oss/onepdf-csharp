@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace OnePdf.Tests.Signatures;
 
 /// <summary>
@@ -57,7 +59,29 @@ public partial class LaterContentTests
     public void ASignedObjectThatNeedsRepair(string body, bool unknown)
     {
         byte[] file = Signed(0, (20, body));
+        ExpectUnknownOrNot(unknown, Update(file, (95, "<< >>"))); // a number that no body refers to
+    }
+
+    // An update supplies an object that a signed object already referred to, so that object now reads differently.
+    [Theory]
+    [InlineData("<< /Held 90 0 R >>", true)]
+    [InlineData("[1 0 R [90 7 R]]", true)] // under any generation, however deep
+    [InlineData("<< /Held 91 0 R >>", false)]
+    public void ASignedReferenceToAnObjectAddedLater(string body, bool unknown)
+    {
+        byte[] file = Signed(0, (20, body));
         ExpectUnknownOrNot(unknown, Update(file, (90, "<< >>")));
+    }
+
+    // A field whose parent the signed file does not hold: the update supplies it, with entries that count for the field.
+    [Theory]
+    [InlineData("/Ff 1")]
+    [InlineData("/Q 2")]
+    public void ASignedParentThatIsAddedLater(string entry)
+    {
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 9 0 R")), (9, Text("total", "/V (100) /Parent 90 0 R")));
+        ExpectUnknownOrNot(false, file);
+        ExpectUnknownOrNot(true, Update(file, (90, $"<< /Kids [9 0 R] {entry} >>")));
     }
 
     // With no new object, only what the comparison reads for the change counts.
@@ -143,6 +167,19 @@ public partial class LaterContentTests
         Assert.False(SignedPdf.VerifyOne(file, Pki.Trusting()).IsValid);
         PdfSignatureVerification v = SignedPdf.VerifyOne(file, new PdfSignatureVerifyOptions { TrustAnchors = Pki.Trusting().TrustAnchors, AllowUncheckedVisibleContent = true });
         Assert.True(!v.IsValid && v.Coverage == PdfSignatureCoverage.Unknown, Dump(v));
+    }
+
+    // The first entry of a repeated key is gone through once, however long it is and however often the key comes again.
+    [Theory]
+    [InlineData(" /K 1", false)]
+    [InlineData(" /K 2", true)]
+    public void AKeyRepeatedAfterALongEntryIsCheckedQuickly(string last, bool unknown)
+    {
+        string body = "<< /K" + new string(' ', 200_000) + "1" + string.Concat(Enumerable.Repeat(" /K 1", 20_000)) + last + " >>";
+        byte[] file = Update(Signed(0, (20, "<< >>")), (90, body));
+        var clock = Stopwatch.StartNew();
+        ExpectUnknownOrNot(unknown, file);
+        Assert.True(clock.Elapsed < LockLimit, $"took {clock.Elapsed}");
     }
 
     [Fact]

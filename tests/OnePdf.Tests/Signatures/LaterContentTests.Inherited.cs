@@ -137,10 +137,20 @@ public partial class LaterContentTests
     }
 
     [Theory]
-    [InlineData("Ch", "Accepted")]
-    [InlineData("Tx", "Unchecked")]
-    public void OnlyAChoiceFieldIsEmptyWithAnEmptyArray(string type, string expected) =>
-        Expect(Enum.Parse<Verdict>(expected), Update(SignedWithChild(Child(), type, "/V []"), (8, Parent("9 0 R", "/V (999)", type))));
+    [InlineData("Ch", false)]
+    [InlineData("Tx", true)] // for a text field it is no value of its type
+    public void OnlyAChoiceFieldIsEmptyWithAnEmptyArray(string type, bool unknown)
+    {
+        byte[] filled = Update(SignedWithChild(Child(), type, "/V []"), (8, Parent("9 0 R", "/V (999)", type)));
+        if (unknown)
+        {
+            ExpectUnknownWithTheOption(filled);
+        }
+        else
+        {
+            Expect(Verdict.Accepted, filled);
+        }
+    }
 
     [Theory]
     [InlineData("kid")]
