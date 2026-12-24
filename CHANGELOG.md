@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- A page whose `/Type` is damaged was dropped, and a file with no other page could not be loaded. It is read as a page again.
+
 ## [1.28.3] - 2026-12-24
 
 ### Security

@@ -245,4 +245,105 @@ public class PageTreeRepairTests
         Assert.Empty(again.Diagnostics);
         Assert.Throws<PdfFormatException>(() => doc.SaveIncremental(new MemoryStream()));
     }
+
+    private const string Content = "BT /F1 12 Tf 20 100 Td (Damaged) Tj ET 1 0 0 rg 10 10 80 80 re f";
+
+    private static string Leaf(string type, int width = 200) =>
+        $"<< {type} /Parent 2 0 R /MediaBox [0 0 {width} 200] /Contents 9 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>";
+
+    // Object 9 is the content stream the pages share.
+    private static byte[] BuildWithContent(string root, params string[] leaves)
+    {
+        var b = new PdfBuilder();
+        b.Obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        b.Obj(2, root);
+        for (int i = 0; i < leaves.Length; i++)
+        {
+            b.Obj(3 + i, leaves[i]);
+        }
+
+        b.Stream(9, string.Empty, Encoding.Latin1.GetBytes(Content));
+        long x = b.XrefTable(12);
+        b.Trailer("/Size 12 /Root 1 0 R", x);
+        return b.ToArray();
+    }
+
+    private static void AssertDrawn(PdfPage page)
+    {
+        Assert.Contains("Damaged", page.ExtractText().Text, StringComparison.Ordinal);
+        var list = new PdfDisplayList();
+        page.Interpret(list);
+        Assert.Contains("fill", list.ToText(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/Type /Pige", true)]
+    [InlineData("/Type /page", true)]
+    [InlineData("/Type 42", true)]
+    [InlineData("/Type (Page)", true)]
+    [InlineData("/Type null", false)]
+    [InlineData("", false)]
+    public void PageWithADamagedType(string type, bool reported)
+    {
+        byte[] file = BuildWithContent("<< /Type /Pages /Kids [3 0 R] /Count 1 >>", Leaf(type));
+        using PdfDocument doc = PdfDocument.Open(file);
+        Assert.Equal(1, doc.PageCount);
+        AssertDrawn(Assert.Single(doc.Pages));
+        Assert.Empty(doc.LostPages);
+        Assert.Equal(reported, doc.Diagnostics.Any(static d => d.Message.Contains("damaged /Type", StringComparison.Ordinal)));
+        // A damaged value is written out as /Page; a missing one is saved as it was.
+        if (reported)
+        {
+            AssertSavedConsistent(doc, 1);
+        }
+        else
+        {
+            using PdfDocument saved = PdfDocument.Open(SaveTable(doc));
+            Assert.Equal(1, saved.PageCount);
+            Assert.Empty(saved.LostPages);
+        }
+
+        using var incremental = new MemoryStream();
+        using PdfDocument edit = PdfDocument.Open(file, new PdfOpenOptions { AllowEditing = true });
+        edit.SaveIncremental(incremental);
+        using PdfDocument again = PdfDocument.Open(incremental.ToArray());
+        Assert.Equal(1, again.PageCount);
+    }
+
+    [Fact]
+    public void DamagedPageKeepsItsPlaceAmongOthers()
+    {
+        using PdfDocument doc = PdfDocument.Open(BuildWithContent(
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>", Leaf("/Type /Page", 100), Leaf("/Type /Pige", 200), Leaf("/Type /Page", 300)));
+        Assert.Equal(3, doc.PageCount);
+        Assert.Equal([100d, 200d, 300d], doc.Pages.Select(static p => p.MediaBox.Width));
+        Assert.All(doc.Pages, AssertDrawn);
+        Assert.Empty(doc.LostPages);
+        AssertSavedConsistent(doc, 3);
+    }
+
+    [Theory]
+    [InlineData("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")]
+    [InlineData("<< /Type /Annot /Subtype /Text /Rect [0 0 1 1] /Contents (note) >>")]
+    [InlineData("<< /Type /Anot /Subtype /Text /Rect [0 0 1 1] /Contents (note) >>")]
+    [InlineData("<< /Type /Pige /Parent 2 0 R /MediaBox [0 0 100 100] >>")]
+    public void OtherDictionariesAreStillNotPages(string other)
+    {
+        using PdfDocument doc = PdfDocument.Open(Build("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>", Page, other));
+        Assert.Equal(1, doc.PageCount);
+        Assert.Equal(PdfLostPageReason.NotAPage, Assert.Single(doc.LostPages).Reason);
+        AssertSavedConsistent(doc, 1);
+    }
+
+    [Fact]
+    public void NodeWithADamagedTypeAndKidsIsStillANode()
+    {
+        using PdfDocument doc = PdfDocument.Open(Build(
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Pigs /Parent 2 0 R /Kids [4 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 200 200] >>"));
+        Assert.Equal(1, doc.PageCount);
+        Assert.Equal(200, Assert.Single(doc.Pages).MediaBox.Width);
+        Assert.Empty(doc.LostPages);
+    }
 }

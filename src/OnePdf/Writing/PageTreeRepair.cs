@@ -79,8 +79,23 @@ internal static class PageTreeRepair
                 }
                 else if (child.GetName("Type") != "Pages" && PdfDocument.IsPageLeaf(child))
                 {
-                    f.Kept.Add(raw);
                     f.Count++;
+
+                    // A damaged /Type is written out as /Page; a missing one is left as it is.
+                    if (child.Get("Type") is null or PdfNull || child.GetName("Type") == "Page")
+                    {
+                        f.Kept.Add(raw);
+                    }
+                    else if (child.Reference is { } pageRef)
+                    {
+                        overrides[pageRef.Number] = Retyped(child);
+                        f.Kept.Add(raw);
+                    }
+                    else
+                    {
+                        f.Kept.Add(Retyped(child));
+                        f.Changed = true;
+                    }
                 }
                 else
                 {
@@ -129,6 +144,18 @@ internal static class PageTreeRepair
         }
 
         return overrides.Count > 0 ? overrides : null;
+    }
+
+    private static PdfDictionary Retyped(PdfDictionary page)
+    {
+        var copy = new PdfDictionary(null);
+        for (int i = 0; i < page.RawCount; i++)
+        {
+            copy.Set(page.KeyAt(i), page.ValueAt(i));
+        }
+
+        copy.Set("Type", new PdfName("Page"));
+        return copy;
     }
 
     private static PdfDictionary Fixed(Frame f)

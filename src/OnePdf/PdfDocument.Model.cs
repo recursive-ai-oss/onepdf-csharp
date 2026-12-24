@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using OnePdf.Internal;
 
 namespace OnePdf;
@@ -59,7 +60,7 @@ public sealed partial class PdfDocument
     /// <summary>
     /// Walks a page tree iteratively and returns its pages in order with the inheritable attributes (ISO 32000-2 7.7.3.4)
     /// resolved to the nearest ancestor's. A node reached twice is skipped (a cycle or a shared page), as is a kid that is not
-    /// a dictionary; a node without <c>/Kids</c> is a page unless its <c>/Type</c> is <c>/Pages</c>. Depth is limited by
+    /// a dictionary; a node without <c>/Kids</c> is a page if <see cref="IsPageLeaf"/> says so. Depth is limited by
     /// <see cref="PdfLimits.MaxNestingDepth"/>, node count by <see cref="PdfLimits.MaxObjects"/>.
     /// </summary>
     internal List<PdfPageNode> WalkPages(PdfDictionary? catalog, string scope) =>
@@ -88,17 +89,28 @@ public sealed partial class PdfDocument
     // the lost ones on the stack, in order, gives each its place in the declared order.
     private readonly record struct WalkItem(PdfDictionary? Node, Inherited Inh, int Depth, int Parent, PdfLostPageReason Lost, int LostObject);
 
+    // Other values of /Type that ISO 32000-2 defines. A leaf of one of these kinds is that object and not a page, although some
+    // of them (an annotation) have a /Contents entry of their own.
+    private static readonly FrozenSet<string> OtherTypes = FrozenSet.ToFrozenSet(
+    [
+        "Action", "Annot", "Bead", "Border", "Catalog", "DocTimeStamp", "EmbeddedFile", "Encoding", "ExtGState", "Filespec",
+        "Font", "FontDescriptor", "Group", "Halftone", "Mask", "MCR", "Metadata", "ObjStm", "OBJR", "OCG", "OCMD", "Outlines",
+        "OutputIntent", "PageLabel", "Pages", "Pattern", "Sig", "StructElem", "StructTreeRoot", "Template", "Thread", "XObject",
+        "XRef",
+    ], StringComparer.Ordinal);
+
     /// <summary>
     /// Whether a dictionary reached as a leaf of the page tree is a page (ISO 32000-2 7.7.3.3: <c>/Type /Page</c>). A leaf without
-    /// <c>/Type</c> is taken for a page when it has an entry only pages have, because some producers leave the type out; a leaf
-    /// with any other type (a font, an annotation) is not a page.
+    /// <c>/Type</c> (or with one that is not a name) is taken for a page when it has an entry only pages have, because some
+    /// producers leave the type out. A name that ISO 32000-2 does not define is taken for a damaged <c>/Page</c> when there is
+    /// <c>/Contents</c> that is not a text string. A leaf of another defined type (a font, an annotation) is not a page.
     /// </summary>
     internal static bool IsPageLeaf(PdfDictionary leaf)
     {
         string? type = leaf.GetName("Type");
         if (type is not null)
         {
-            return type == "Page";
+            return type == "Page" || (!OtherTypes.Contains(type) && leaf.ContainsKey("Contents") && leaf.Get("Contents") is not PdfString);
         }
 
         return leaf.ContainsKey("Contents") || leaf.ContainsKey("MediaBox") || leaf.ContainsKey("Resources") || leaf.ContainsKey("Parent");
@@ -197,6 +209,11 @@ public sealed partial class PdfDocument
                     lost?.Add(new PdfLostPage(slot, PdfLostPageReason.NotAPage, ownNumber, item.Parent));
                     slot++;
                     continue;
+                }
+
+                if (node.Get("Type") is not (null or PdfNull) && node.GetName("Type") != "Page")
+                {
+                    diag?.Warn("A page has a damaged /Type; it was read as a page.", ownNumber);
                 }
 
                 count++;
