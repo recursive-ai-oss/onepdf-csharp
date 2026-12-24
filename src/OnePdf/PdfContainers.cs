@@ -18,6 +18,9 @@ public sealed class PdfDictionary : PdfObject
     private Dictionary<string, int>? _index;
     private PdfResolver? _resolver;
 
+    // The dictionary was written with /Kids null, which reads as no entry.
+    internal bool WrittenNullKids { get; set; }
+
     internal PdfDictionary(PdfResolver? resolver) => _resolver = resolver;
 
     /// <summary>
@@ -283,6 +286,9 @@ public sealed class PdfArray : PdfObject
 {
     private readonly List<PdfObject> _items = [];
     private PdfResolver? _resolver;
+
+    // The dictionary was written with /Kids null, which reads as no entry.
+    internal bool WrittenNullKids { get; set; }
 
     internal PdfArray(PdfResolver? resolver) => _resolver = resolver;
 

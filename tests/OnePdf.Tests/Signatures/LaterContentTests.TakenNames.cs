@@ -82,4 +82,75 @@ public partial class LaterContentTests
         Assert.False(signature.Verify(Pki.Trusting()).IsValid);
         Assert.False(signature.Verify(Pki.Trusting()).IsValid);
     }
+
+    // ---- Mapping names, how names are written and how the tree is linked ------------------------------------------------
+
+    [Theory]
+    [InlineData("/TM (total)")]
+    [InlineData("/TM (order..part)")]
+    public void AMappingNameOfAnAddedFieldCounts(string mapping)
+    {
+        Expect(Verdict.Refused, Adding(WithNames(), (40, Hidden("new", mapping))));
+        // A widget without a /T.
+        Expect(Verdict.Refused, Adding(WithNames(), (40, "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 0 0] /P 3 0 R /F 4 " + mapping + " >>")));
+    }
+
+    [Fact]
+    public void AMappingNameThatIsThereIsAName()
+    {
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 9 0 R")), (9, Named("total", "/TM (sum)")));
+        Expect(Verdict.Refused, Update(file, (3, Page("4 0 R 9 0 R 40 0 R")), (5, Form("4 0 R 9 0 R 40 0 R")), (40, Hidden("sum"))));
+        Expect(Verdict.Accepted, Update(file, (3, Page("4 0 R 9 0 R 40 0 R")), (5, Form("4 0 R 9 0 R 40 0 R")), (40, Hidden("new", "/TM (other)"))));
+    }
+
+    [Theory]
+    [InlineData("", "/TM (x)")]
+    [InlineData("/TM (x)", "")]
+    [InlineData("/TM (x)", "/TM (y)")]
+    public void TheMappingNameOfAFieldMayNotChange(string before, string after)
+    {
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 9 0 R")), (9, Named("total", before)));
+        Expect(Verdict.Refused, Update(file, (9, Named("total", after))));
+    }
+
+    [Theory]
+    [InlineData("a\\000")]
+    [InlineData("a\\t")]
+    [InlineData("a\\237")]
+    [InlineData("a\\255")]
+    [InlineData("\\376\\377\\000a\\000")]
+    [InlineData("\\376\\377\\330\\000")]
+    [InlineData("\\376\\377\\000\\033\\000e\\000n\\000\\033\\000a")]
+    [InlineData("\\377\\376a\\000")]
+    [InlineData("\\357\\273\\277a\\377")]
+    public void AnAddedNameIsWrittenPlainly(string name) => ExpectUnknownWithTheOption(Adding(WithNames(), (40, Hidden(name))));
+
+    [Theory]
+    [InlineData("\\376\\377\\330\\075\\336\\000")]
+    [InlineData("\\357\\273\\277\\303\\251")]
+    [InlineData("\\030\\240")]
+    public void OtherTextIsPlain(string name) => Expect(Verdict.Accepted, Adding(WithNames(), (40, Hidden(name))));
+
+    [Fact]
+    public void AnAddedFieldTreeIsMadeOfReferences()
+    {
+        ExpectUnknownWithTheOption(Adding(WithNames(), (40, "<< /T (new) /Kids [<< /T (below) /FT /Tx >>] >>")));
+        ExpectUnknownWithTheOption(Adding(WithNames(), (40, "<< /T (new) /Kids [99 0 R] >>")));
+        ExpectUnknownWithTheOption(Adding(WithNames(), (40, Hidden("new", "/Parent << /T (above) >>"))));
+    }
+
+    [Theory]
+    [InlineData("/T 99 0 R")]
+    [InlineData("/TU 99 0 R")]
+    [InlineData("/V 99 0 R")]
+    [InlineData("/AA 99 0 R")]
+    [InlineData("/Parent 99 0 R")]
+    [InlineData("/Parent 40 0 R")]
+    [InlineData("/Parent 41 0 R")] // two that are each other's parent
+    [InlineData("/Kids null")]
+    [InlineData("/Kids 99 0 R")]
+    [InlineData("/Kids 41 0 R")]
+    [InlineData("/Kids [99 0 R]")]
+    public void ReferencesOfAnAddedFieldLeadSomewhere(string entry) => ExpectUnknownWithTheOption(Adding(WithNames(),
+        (40, $"<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 0 0] /P 3 0 R /F 4 {entry} >>"), (41, "<< /Parent 40 0 R >>")));
 }

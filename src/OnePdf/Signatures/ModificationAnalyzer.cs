@@ -296,7 +296,12 @@ internal static class ModificationAnalyzer
     private static void RefuseTakenNames(LaterContent later, int r, IReadOnlyList<PdfRevision> revs,
         List<PdfSignatureChange> changes, HashSet<int> alsoRead, List<string> gaveUp)
     {
-        IReadOnlyCollection<int> taken = later.TakenNames(r + 1, revs.Count - 1);
+        (IReadOnlyCollection<int> taken, IReadOnlyCollection<int> remapped, string? unclear) = later.TakenNames(r + 1, revs.Count - 1);
+        if (unclear is not null)
+        {
+            gaveUp.Add(unclear);
+        }
+
         alsoRead.UnionWith(later.AlsoRead);
         if (later.Unfinished is { } unfinished && !gaveUp.Contains(unfinished))
         {
@@ -309,10 +314,16 @@ internal static class ModificationAnalyzer
             index.TryAdd(changes[i].ObjectNumber, i);
         }
 
-        foreach (int number in taken)
+        Report(taken, "a field was added under the name of another field");
+        Report(remapped, "the mapping name of a field was added, changed or removed");
+
+        void Report(IReadOnlyCollection<int> numbers, string why)
         {
-            int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
-            Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, "a field was added under the name of another field");
+            foreach (int number in numbers)
+            {
+                int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
+                Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, why);
+            }
         }
     }
 

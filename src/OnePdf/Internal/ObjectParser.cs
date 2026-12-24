@@ -271,10 +271,15 @@ internal sealed class ObjectParser
             f.Dict!.Set(f.Key, value);
             EstimatedBytes += 56;
         }
-        else if (_keepSpelling)
+        else
         {
-            SourceSpelling.Null(f.Dict!, f.Key);
-            EstimatedBytes += 64;
+            // A null reads as no entry. The signature check also asks whether kids were written that way.
+            f.Dict!.WrittenNullKids |= f.Key == "Kids";
+            if (_keepSpelling)
+            {
+                SourceSpelling.Null(f.Dict!, f.Key);
+                EstimatedBytes += 64;
+            }
         }
 
         f.Key = null;
