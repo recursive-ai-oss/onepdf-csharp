@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Security
+
+- Signature verification: a change to a field below a read-only field or a push button is judged as a change to a read-only field or a push button.
+
 ### Changed
 
 - The signature check does a bounded amount of work on every file. Where it cannot follow something to the end, the result is unknown.

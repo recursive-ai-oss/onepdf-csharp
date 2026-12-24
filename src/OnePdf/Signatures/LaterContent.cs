@@ -589,11 +589,42 @@ internal sealed partial class LaterContent
 
     // ---- Form fields ----------------------------------------------------------------------------------------------------
 
+    private Fields? _signedFields;
+    private Fields? _parentsOnly;
+    private bool _signedFieldsUnread;
+    private NameTable? _signedNames;
+
+    /// <summary>
+    /// What a signed field or widget is, the stricter answer counting: every /Ff bit and every /FT of the dictionary and of
+    /// those above it, by /Parent and by the lists that name it.
+    /// </summary>
+    public FieldKind KindOf(PdfDictionary signed)
+    {
+        NameTable names = _signedNames ??= new NameTable { Reads = _alsoRead };
+        // Where not every field can be followed, what is above this one is not known. That is found out once.
+        if (_signedFields is null && !_signedFieldsUnread)
+        {
+            _signedFields = Reach(_signed, forNames: true);
+            _signedFieldsUnread = _signedFields is null;
+        }
+
+        FieldNode node = NodeOf(_signedFields ?? _parentsOnly ?? (_parentsOnly = new Fields { Revision = _signed, Reached = [], Listers = [] }), names, signed);
+        bool pushButton = (node.Types & ButtonType) != 0 && (node.Flags & (1 << 16)) != 0;
+        return new FieldKind(node.Types, (node.Flags & 1) != 0, pushButton, node.Incomplete || _signedFieldsUnread);
+    }
+
+    internal readonly record struct FieldKind(int Types, bool ReadOnly, bool PushButton, bool Incomplete)
+    {
+        public bool AnySignature => (Types & SignatureType) != 0;
+
+        public bool OnlySignature => Types == SignatureType;
+    }
+
     /// <summary>
     /// Narrows what the permission level frees on a signed field or widget. Keys taken out of <paramref name="free"/> are compared
     /// again: those also returned can only be reported as not checked, the others as not allowed.
     /// </summary>
-    public HashSet<string> RestrictField(HashSet<string> free, PdfDictionary signed, PdfDictionary current, int number, IReadOnlySet<string> fillKeys, IReadOnlySet<string> annotationKeys)
+    public HashSet<string> RestrictField(HashSet<string> free, FieldKind kind, PdfDictionary signed, PdfDictionary current, int number, IReadOnlySet<string> fillKeys, IReadOnlySet<string> annotationKeys)
     {
         var unchecked_ = new HashSet<string>();
         if (free.Count == 0)
@@ -601,20 +632,19 @@ internal sealed partial class LaterContent
             return unchecked_;
         }
 
-        string? type = FieldType(_signed, signed);
-        long flags = (long)(Number(_signed.Resolve(Inherited(_signed, signed, "Ff"))) ?? 0);
-        if (type != "Sig" && (flags & 1) != 0)
+        // Only a signature field may be signed although it is read-only.
+        if (kind.ReadOnly && !kind.OnlySignature)
         {
-            free.Clear(); // read-only
+            free.Clear();
             return unchecked_;
         }
 
-        if (type == "Btn" && (flags & (1 << 16)) != 0)
+        if (kind.PushButton)
         {
             free.ExceptWith(fillKeys); // a push button has no value to fill in
         }
 
-        if (!HasShortChain(_signed, signed) || !HasShortChain(_current, current))
+        if (kind.Incomplete || !HasShortChain(_signed, signed) || !HasShortChain(_current, current))
         {
             unchecked_.UnionWith(free);
             free.Clear();
@@ -624,7 +654,9 @@ internal sealed partial class LaterContent
         PdfObject? before = _signed.Resolve(Inherited(_signed, signed, "V"));
         PdfObject? after = _current.Resolve(Inherited(_current, current, "V"));
         bool filling = false;
-        if (type == "Sig")
+
+        // Where the dictionaries on the way up disagree about the type, the rules of every one of them apply.
+        if (kind.AnySignature)
         {
             if (before is not null)
             {
@@ -648,16 +680,19 @@ internal sealed partial class LaterContent
                 }
             }
         }
-        else if (type == "Btn")
+
+        if ((kind.Types & ButtonType) != 0)
         {
             // A viewer may draw a check box or radio button that is switched with something the signed file did not hold, so no
             // change to its value or state is checked.
             unchecked_.UnionWith(["V", "AP", "AS", "I"]);
         }
-        else
+
+        foreach (string? type in ValueTypes(kind, signed))
         {
             bool changed = ValueChanged(before, after, type);
-            filling = changed && IsEmpty(before, type);
+            bool fill = changed && IsEmpty(before, type);
+            filling |= fill;
             if (!changed)
             {
                 unchecked_.UnionWith(["AP", "AS", "I"]);
@@ -666,7 +701,7 @@ internal sealed partial class LaterContent
             {
                 unchecked_.UnionWith(["V", "I"]);
             }
-            else if (filling && !FillStaysInItsBox(signed, current))
+            else if (fill && !FillStaysInItsBox(signed, current))
             {
                 unchecked_.UnionWith(["V", "AP", "AS", "I"]);
             }
@@ -687,7 +722,7 @@ internal sealed partial class LaterContent
 
         // Signing software locks the field it fills: where the level lets /F change, a later signature the caller trusts may add
         // Locked and LockedContents (ISO 32000-2 Table 167) to the widget of the field it signs. Neither draws anything.
-        if (type == "Sig" && before is null && after is PdfDictionary filled && IsSignature(_current, current, filled)
+        if (kind.OnlySignature && before is null && after is PdfDictionary filled && IsSignature(_current, current, filled)
             && unchecked_.Contains("F") && OnlyLocks(signed, current) && Justifies(number, current, -1))
         {
             unchecked_.Remove("F");
@@ -695,6 +730,25 @@ internal sealed partial class LaterContent
         }
 
         return unchecked_;
+    }
+
+    // The types whose values are filled in: all but signature and button fields. A field with no type at all is one of them.
+    private IEnumerable<string?> ValueTypes(FieldKind kind, PdfDictionary signed)
+    {
+        if ((kind.Types & TextType) != 0)
+        {
+            yield return "Tx";
+        }
+
+        if ((kind.Types & ChoiceType) != 0)
+        {
+            yield return "Ch";
+        }
+
+        if (kind.Types == 0 || (kind.Types & OtherType) != 0)
+        {
+            yield return FieldType(_signed, signed);
+        }
     }
 
     private bool OnlyLocks(PdfDictionary signed, PdfDictionary current)

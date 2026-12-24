@@ -719,13 +719,13 @@ internal sealed partial class LaterContent
 
     private IEnumerable<(int Number, bool Unchecked)> SameNameFills(IReadOnlyList<PdfSignatureLock> locks, IReadOnlyList<HashSet<string>> lockNames)
     {
-        if (Reach(_signed, forNames: true) is not { } signed || Reach(_current, forNames: true) is not { } current)
+        if ((_signedFields ??= Reach(_signed, forNames: true)) is not { } signed || Reach(_current, forNames: true) is not { } current)
         {
             _cutShort = true;
             yield break;
         }
 
-        var names = new NameTable { Reads = _alsoRead };
+        NameTable names = _signedNames ??= new NameTable { Reads = _alsoRead };
         CollectSets(names, signed, current);
         if (_nodes < 0)
         {

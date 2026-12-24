@@ -1222,7 +1222,7 @@ internal static class ModificationAnalyzer
         /// The entries of a signed field or widget that may differ: none when it is locked; otherwise the filled value and its
         /// appearance from level 2, the annotation's own entries from level 3, and what signing an empty signature field sets.
         /// </summary>
-        public HashSet<string> FreeFieldKeys(PdfDictionary signed, PdfDictionary current, int number)
+        public HashSet<string> FreeFieldKeys(PdfDictionary signed, PdfDictionary current, int number, LaterContent.FieldKind kind)
         {
             var free = new HashSet<string>();
             if (FieldName(signed) is { } name && IsLocked(name))
@@ -1240,7 +1240,7 @@ internal static class ModificationAnalyzer
                 free.UnionWith(AnnotKeys);
             }
 
-            if (FieldType(signed) != "Sig")
+            if (!kind.AnySignature)
             {
                 return free;
             }
@@ -1254,10 +1254,10 @@ internal static class ModificationAnalyzer
 
             Current = number;
             if (_newest.Resolve(current.GetRaw("V")) is PdfDictionary v && IsSignatureDictionary(v)
-                && (_level >= 2 || (v.GetName("Type") == "DocTimeStamp" && IsTimestampUpdate())))
+                && (_level >= 2 || (kind.OnlySignature && v.GetName("Type") == "DocTimeStamp" && IsTimestampUpdate())))
             {
                 free.UnionWith(FillKeys);
-                if (!signed.ContainsKey("Lock"))
+                if (kind.OnlySignature && !signed.ContainsKey("Lock"))
                 {
                     free.Add("Lock");
                 }

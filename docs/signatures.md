@@ -222,7 +222,8 @@ Flate-compressed form of up to 1 MiB decoded. Anything the check doesn't know co
   filled, and a lock on the name covers all of them. Names are compared part by part, so `total.` is `total`.
 - **Check boxes and radio buttons:** any change to the value or state (`/V`, `/AS`) after signing couldn't be checked.
 - **Changing a value that was already there**, or an appearance without the value, couldn't be checked.
-- **Not allowed:** changing a read-only field, a push button's appearance, or an unsigned signature field's appearance.
+- **Not allowed:** changing a read-only field, a push button's appearance, or an unsigned signature field's appearance. A field
+  below a read-only field or a push button is one, whatever its own entries say.
 - **The form itself:** `/SigFlags` may gain bits and `/DR` may gain resources, unless something signed uses the new name without
   bringing it along. A changed `/DA`, `/Q` or existing `/DR` entry makes the result not valid. Setting `/NeedAppearances` to false is allowed;
   setting it to true, or adding a `/DA` or `/Q`, is allowed only if the signed form has no fields other than signature fields. Some
