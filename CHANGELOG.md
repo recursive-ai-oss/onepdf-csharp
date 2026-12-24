@@ -7,6 +7,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Security
 
 - Signature verification: a change to a field below a read-only field or a push button is judged as a change to a read-only field or a push button.
+- Signature verification: an update that adds a form field under the full name of an existing field is not allowed.
 
 ### Changed
 

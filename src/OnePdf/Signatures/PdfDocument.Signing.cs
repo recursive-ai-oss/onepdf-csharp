@@ -16,6 +16,9 @@ public sealed partial class PdfDocument
 {
     private bool _signingUsed;
 
+    // By revision index: what that update adds under field names in use.
+    internal System.Collections.Concurrent.ConcurrentDictionary<int, LaterContent.NameTaking> NameTakings { get; } = new();
+
     /// <summary>
     /// The first <paramref name="length"/> bytes of the source opened as a document of their own, with the same password and limits:
     /// what a signature covers, read without anything appended to it. Dispose it before this document.

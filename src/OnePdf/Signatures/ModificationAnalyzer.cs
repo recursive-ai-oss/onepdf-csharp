@@ -247,6 +247,15 @@ internal static class ModificationAnalyzer
             gaveUp.Add(ListsTooLong);
         }
 
+        try
+        {
+            RefuseTakenNames(new LaterContent(doc, signed, newest, revs, options, checks, ct), r, revs, changes, alsoRead, gaveUp);
+        }
+        catch (PdfException e) when (e is not PdfSourceChangedException)
+        {
+            gaveUp.Add(e.Message);
+        }
+
         if (prefix is not null)
         {
             try
@@ -282,6 +291,29 @@ internal static class ModificationAnalyzer
         v.Coverage = changes.Exists(static c => !c.Allowed) ? PdfSignatureCoverage.EarlierRevisionDisallowedChanges
             : gaveUp.Count > 0 ? PdfSignatureCoverage.Unknown
             : PdfSignatureCoverage.EarlierRevisionAllowedChanges;
+    }
+
+    private static void RefuseTakenNames(LaterContent later, int r, IReadOnlyList<PdfRevision> revs,
+        List<PdfSignatureChange> changes, HashSet<int> alsoRead, List<string> gaveUp)
+    {
+        IReadOnlyCollection<int> taken = later.TakenNames(r + 1, revs.Count - 1);
+        alsoRead.UnionWith(later.AlsoRead);
+        if (later.Unfinished is { } unfinished && !gaveUp.Contains(unfinished))
+        {
+            gaveUp.Add(unfinished);
+        }
+
+        var index = new Dictionary<int, int>();
+        for (int i = 0; i < changes.Count; i++)
+        {
+            index.TryAdd(changes[i].ObjectNumber, i);
+        }
+
+        foreach (int number in taken)
+        {
+            int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
+            Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, "a field was added under the name of another field");
+        }
     }
 
     // Added objects are first judged by the shape of the change that brought them. Where an added annotation that is no widget,
