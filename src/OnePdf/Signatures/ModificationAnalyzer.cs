@@ -249,7 +249,9 @@ internal static class ModificationAnalyzer
 
         try
         {
-            RefuseTakenNames(new LaterContent(doc, signed, newest, revs, options, checks, ct), r, revs, changes, alsoRead, gaveUp);
+            var later = new LaterContent(doc, signed, newest, revs, options, checks, ct);
+            RefuseTakenNames(later, r, revs, changes, alsoRead, gaveUp);
+            RefuseLockedValues(ctx, later, revs, changes, gaveUp);
             AccountForAddedObjects(new AddedObjects(doc, revs, ct), r, changes, gaveUp);
         }
         catch (PdfException e) when (e is not PdfSourceChangedException)
@@ -345,6 +347,37 @@ internal static class ModificationAnalyzer
                 int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
                 Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, why);
             }
+        }
+    }
+
+    // ISO 32000-2 12.7.5.5: what a lock covers may not be given a value, also by a field or widget that is new. Without a widget,
+    // or without a name, there may be nothing on the page for the other rules to judge.
+    private static void RefuseLockedValues(Context ctx, LaterContent later, IReadOnlyList<PdfRevision> revs,
+        List<PdfSignatureChange> changes, List<string> gaveUp)
+    {
+        if (ctx.Locks.Count == 0)
+        {
+            return;
+        }
+
+        var index = new Dictionary<int, int>();
+        for (int i = 0; i < changes.Count; i++)
+        {
+            index.TryAdd(changes[i].ObjectNumber, i);
+        }
+
+        foreach ((PdfDictionary field, int number) in later.NewForLocks())
+        {
+            if (ctx.MayNotHoldValue(field))
+            {
+                int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
+                Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, "a locked field was given a value, or a signature field without a name was added");
+            }
+        }
+
+        if (later.Unfinished is { } unfinished && !gaveUp.Contains(unfinished))
+        {
+            gaveUp.Add(unfinished);
         }
     }
 
@@ -969,6 +1002,10 @@ internal static class ModificationAnalyzer
         private readonly CancellationToken _ct;
         private readonly SignatureChecks _checks;
         private int _timestampChecks;
+        private int _fieldChecks;
+        private readonly Dictionary<int, bool> _newSigned = [];
+        private HashSet<int>? _listedFields;
+        private readonly Dictionary<int, int> _claimedSignatures = [];
         private readonly HashSet<string>[] _lockFields;
         private long _listBudget;
 
@@ -1450,7 +1487,7 @@ internal static class ModificationAnalyzer
                 if (d.GetName("Subtype") == "Widget")
                 {
                     Verdict w = IsSignatureField(d)
-                        ? Gate(PdfChangeCategory.FormFieldValue, 2, "signature widget", FieldName(d), signing: true)
+                        ? Gate(PdfChangeCategory.FormFieldValue, 2, "signature widget", IsNewSignedField(d) ? null : FieldName(d), signing: true)
                         : Gate(PdfChangeCategory.FormFieldValue, 2, "form widget", FieldName(d));
                     return (w.Category, w.Allowed, w.Description);
                 }
@@ -1533,22 +1570,7 @@ internal static class ModificationAnalyzer
                 }
 
                 _timestampChecks++;
-                if (!_checks.Timestamps.TryGetValue((at.Number, k), out bool matches))
-                {
-                    try
-                    {
-                        PdfSignatureVerification v = s.Verify(new PdfSignatureVerifyOptions { AnalyzeModifications = false }, _ct);
-                        matches = v.ByteRange == PdfByteRangeStatus.Valid && v.CoveredRevision == k && v.Integrity == PdfCheckStatus.Valid && v.SignatureCheck == PdfCheckStatus.Valid;
-                    }
-                    catch (PdfException e) when (e is not PdfSourceChangedException)
-                    {
-                        // A time-stamp that cannot be read allows nothing.
-                    }
-
-                    _checks.Timestamps[(at.Number, k)] = matches;
-                }
-
-                if (matches)
+                if (Matches(s, at.Number, k))
                 {
                     found = true;
                     break;
@@ -1557,6 +1579,134 @@ internal static class ModificationAnalyzer
 
             _timestampRevision[k] = found;
             return found;
+        }
+
+        // Whether the signature, object 'number', covers exactly revision k and matches its bytes. Its certificate need not be trusted.
+        private bool Matches(PdfSignature s, int number, int k)
+        {
+            if (_checks.Matches.TryGetValue((number, k), out bool matches))
+            {
+                return matches;
+            }
+
+            try
+            {
+                PdfSignatureVerification v = s.Verify(new PdfSignatureVerifyOptions { AnalyzeModifications = false }, _ct);
+                matches = v.ByteRange == PdfByteRangeStatus.Valid && v.CoveredRevision == k && v.Integrity == PdfCheckStatus.Valid && v.SignatureCheck == PdfCheckStatus.Valid;
+            }
+            catch (PdfException e) when (e is not PdfSourceChangedException)
+            {
+                // A signature that cannot be read allows nothing.
+            }
+
+            _checks.Matches[(number, k)] = matches;
+            return matches;
+        }
+
+        /// <summary>
+        /// Whether a field or widget that is new, or now holds a value it did not have, is one a lock covers. A field without a name is
+        /// covered by All and Exclude. A new signature field with a signature of its own is not.
+        /// </summary>
+        public bool MayNotHoldValue(PdfDictionary field)
+        {
+            string? name = FieldName(field);
+            if (name is null ? !_locks.Exists(static l => l.Unreadable || l.Action != PdfLockAction.Include) : !IsLocked(name))
+            {
+                return false;
+            }
+
+            if (field.Reference is not { } reference)
+            {
+                return true;
+            }
+
+            Current = reference.Number;
+            return !IsNewSignedField(field);
+        }
+
+        // ISO 32000-2 12.7.5.5: a lock keeps fields from being changed. A signature field added with a signature or document
+        // time-stamp of its own changes none, so All and Exclude do not cover it; a name that an Include lock lists stays covered.
+        // "Of its own" means that one update wrote the signature, gave it to the field and is what the signature covers, so an
+        // older signature, or a copy of one, does not count. 'field' is object Current, which the signed revision does not have.
+        private bool IsNewSignedField(PdfDictionary field)
+        {
+            if (!_newSigned.TryGetValue(Current, out bool known))
+            {
+                _newSigned[Current] = known = HasSignatureOfItsOwn(field);
+            }
+
+            return known;
+        }
+
+        private bool HasSignatureOfItsOwn(PdfDictionary field)
+        {
+            int number = Current;
+            if (_locks.Count == 0 || field.Reference?.Number != number || _signed.GetObject(number) is not null
+                || field.GetName("FT") != "Sig" || field.ContainsKey("Parent") || field.ContainsKey("Kids")
+                || field.GetRaw("V") is not PdfReference value || _newest.Resolve(value) is not PdfDictionary signature
+                || !IsSignatureDictionary(signature) || _fieldChecks >= MaxTimestampChecks || !IsListedField(number))
+            {
+                return false;
+            }
+
+            string? name = FieldName(field);
+            if (name is not null && (name == TooDeepField || name.Length > MaxLockedName || name.AsSpan().Count('.') > MaxFieldDepth))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < _locks.Count; i++)
+            {
+                WorkMeter.Charge(16 + (name?.Length ?? 0));
+                if (ReferenceEquals(_locks[i], EveryField) || _locks[i].Unreadable || (_locks[i].Action == PdfLockAction.Include && name is not null && Covers(_lockFields[i], name)))
+                {
+                    return false;
+                }
+            }
+
+            _fieldChecks++;
+            _checks.Signatures ??= _doc.GetSignatures();
+            foreach (PdfSignature s in _checks.Signatures)
+            {
+                WorkMeter.Charge(4);
+                if (s.Dictionary.Reference is not { } at || at.Number != value.Number)
+                {
+                    continue;
+                }
+
+                // A signature in an object stream has no bytes of its own for a byte range to leave out.
+                int k = s.Range.Status == PdfByteRangeStatus.Valid ? s.Range.Revision : -1;
+                return k >= _first && k <= _lastRev && s.Dictionary.ContainerObjectNumber < 0
+                    && s.Dictionary.SourceOffset >= _revs[k - 1].EndOffset && !_doc.IsInUse(value.Number, _revs[k - 1].View)
+                    && _revs[k].GetObject(number) is PdfDictionary then && SameReference(then.GetRaw("V"), value)
+                    && (_revs[k - 1].GetObject(number) is not PdfDictionary prior || prior.GetRaw("V") is null or PdfNull)
+                    && Matches(s, value.Number, k)
+                    && (_claimedSignatures.TryAdd(value.Number, number) || _claimedSignatures[value.Number] == number);
+            }
+
+            return false;
+        }
+
+        private bool IsListedField(int number)
+        {
+            if (_listedFields is null)
+            {
+                _listedFields = [];
+                if (_newest.Catalog is { } catalog && _newest.Resolve(catalog.GetRaw("AcroForm")) is PdfDictionary form
+                    && _newest.Resolve(form.GetRaw("Fields")) is PdfArray fields)
+                {
+                    for (int i = 0; i < Math.Min(fields.Count, MaxCompareNodes); i++)
+                    {
+                        WorkMeter.Charge(4);
+                        if (fields.GetRaw(i) is PdfReference r)
+                        {
+                            _listedFields.Add(r.Number);
+                        }
+                    }
+                }
+            }
+
+            return _listedFields.Contains(number);
         }
 
         /// <summary>The locks in force.</summary>

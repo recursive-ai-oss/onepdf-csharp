@@ -29,8 +29,8 @@ internal sealed class SignatureChecks
     /// <summary>By signature dictionary: the revision it covers when it proves its signer, else -1.</summary>
     public Dictionary<int, int> Covered { get; } = [];
 
-    /// <summary>By signature dictionary: whether a document time-stamp matches the revision of the given index.</summary>
-    public Dictionary<(int Number, int Revision), bool> Timestamps { get; } = [];
+    /// <summary>By signature dictionary: whether it covers the revision of the given index and matches its bytes.</summary>
+    public Dictionary<(int Number, int Revision), bool> Matches { get; } = [];
 }
 
 /// <summary>
