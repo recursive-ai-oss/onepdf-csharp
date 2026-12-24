@@ -9,6 +9,7 @@ public partial class PdfDocument
 {
     private const int MaxLockedNameParts = 32;
     private const int MaxLockedNameLength = 4096;
+    private const int MaxFieldParts = 10_000;
 
     private EarlierSignatures? _earlier;
 
@@ -184,7 +185,7 @@ public partial class PdfDocument
     private static PdfSigningException Forbidden(string what) => new(PdfSigningError.CertificationForbidsChanges,
         what + "; set AllowBreakingCertification (in the signing, time-stamp or save options) to write it anyway.");
 
-    // Whose lock covers the field a changed object is, or is the appearance of.
+    // Whose lock covers the field a changed object is, or is a part of.
     private static string? LockedBy(EarlierSignatures earlier, PdfDocument output, int number)
     {
         if (earlier.Locks.Count == 0)
@@ -199,34 +200,81 @@ public partial class PdfDocument
 
         foreach (PdfFormField field in output.Form?.AllFields ?? [])
         {
-            if (LockHolder(earlier, NameParts(field.FullName)) is not { } appearanceHolder)
+            if (LockHolder(earlier, NameParts(field.FullName)) is { } partHolder && IsPartOf(output, field, number))
             {
-                continue;
+                return partHolder;
             }
+        }
 
-            foreach (PdfDictionary widget in field.Widgets)
+        return null;
+    }
+
+    // Whether the field or a widget of it reaches the object: its value, appearance, rectangle and the like may be objects of their
+    // own. The page and the parent are not followed, and neither are fonts, which fields share with each other and with pages.
+    private static bool IsPartOf(PdfDocument output, PdfFormField field, int number)
+    {
+        var pending = new Stack<PdfObject>();
+        var seen = new HashSet<int>();
+        void Push(PdfDictionary d)
+        {
+            foreach (string key in d.Keys)
             {
-                if (widget.GetDictionary("AP") is not { } ap)
+                if (key is not ("P" or "Parent" or "Kids") && d.GetRaw(key) is { } value)
+                {
+                    pending.Push(value);
+                }
+            }
+        }
+
+        Push(field.Dictionary);
+        foreach (PdfDictionary widget in field.Widgets)
+        {
+            Push(widget);
+        }
+
+        for (int visited = 0; pending.Count > 0 && visited < MaxFieldParts; visited++)
+        {
+            PdfObject? value = pending.Pop();
+            int referred = -1;
+            if (value is PdfReference r)
+            {
+                if (!seen.Add(r.Number))
                 {
                     continue;
                 }
 
-                foreach (string key in ap.Keys)
-                {
-                    if (ap.GetRaw(key) is PdfReference r && r.Number == number)
-                    {
-                        return appearanceHolder;
-                    }
+                referred = r.Number;
+                value = output.GetObject(r.Number);
+            }
 
-                    if (ap.Get(key) is PdfDictionary states && states.Keys.Any(k => states.GetRaw(k) is PdfReference s && s.Number == number))
+            PdfDictionary? dictionary = value as PdfDictionary ?? (value as PdfStream)?.Dictionary;
+            if (dictionary?.GetName("Type") is "Font" or "Page")
+            {
+                continue;
+            }
+
+            if (referred == number)
+            {
+                return true;
+            }
+
+            if (dictionary is not null)
+            {
+                Push(dictionary);
+            }
+            else if (value is PdfArray array)
+            {
+                for (int i = 0; i < array.Count && pending.Count < MaxFieldParts; i++)
+                {
+                    if (array.GetRaw(i) is { } item)
                     {
-                        return appearanceHolder;
+                        pending.Push(item);
                     }
                 }
             }
         }
 
-        return null;
+        return false;
     }
 
     private static (string Field, string Holder)? RemovedUnderLock(EarlierSignatures earlier, PdfDocument original, PdfDocument output)

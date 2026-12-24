@@ -228,6 +228,66 @@ public class EarlierSignatureLockTests
         Assert.True(output.Length > signed.Length);
     }
 
+    // A locked field's parts may be objects of their own; a font they use is shared and does not count as part of it.
+    [Theory]
+    [InlineData(30, true)]
+    [InlineData(32, true)]
+    [InlineData(34, true)]
+    [InlineData(36, false)]
+    public void AChangeToAPartOfALockedFieldIsRefused(int number, bool refused)
+    {
+        static string Stream(string data, string extra) =>
+            $"<< /Length {data.Length} /Type /XObject /Subtype /Form /BBox [0 0 90 20]{extra} >>\nstream\n{data}\nendstream";
+        var options = new SignedPdf.Options
+        {
+            ExtraFieldEntries = IncludeName,
+            ExtraObjects = new Dictionary<int, string>
+            {
+                [8] = "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect 30 0 R /P 3 0 R /F 4 /V (initial) /MK 32 0 R /AP << /N 33 0 R >> >>",
+                [30] = "[10 100 100 120]",
+                [32] = "<< /BG [1 1 1] >>",
+                [33] = Stream("/X Do", " /Resources << /XObject << /X 34 0 R >> >>"),
+                [34] = Stream("BT /F 10 Tf 2 5 Td (initial) Tj ET", " /Resources << /Font << /F 36 0 R >> >>"),
+                [36] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            },
+        };
+        byte[] signed = SignedPdf.SignWith(SignedPdf.BaseFile(options, out _), TestPki.Shared.RsaSigner, new CmsSpec());
+        using PdfDocument doc = Editable(signed);
+        switch (number)
+        {
+            case 30:
+                var rectangle = new PdfArray();
+                foreach (int v in (int[])[10, 200, 200, 240])
+                {
+                    rectangle.Add(new PdfInteger(v));
+                }
+
+                doc.SetObject(number, rectangle);
+                break;
+            case 32:
+                doc.SetObject(number, new PdfDictionary());
+                break;
+            case 34:
+                ((PdfStream)doc.GetObject(number)!).SetData("BT /F 10 Tf 2 5 Td (changed) Tj ET"u8);
+                break;
+            default:
+                ((PdfDictionary)doc.GetObject(number)!).Set("BaseFont", new PdfName("Courier"));
+                break;
+        }
+
+        using var output = new MemoryStream();
+        if (refused)
+        {
+            Assert.Throws<PdfSigningException>(() => doc.SaveIncremental(output));
+            Assert.Equal(0, output.Length);
+        }
+        else
+        {
+            doc.SaveIncremental(output);
+            Assert.True(output.Length > signed.Length);
+        }
+    }
+
     private static void Check(byte[] signed, string action, bool refused, bool limited)
     {
         using var output = new MemoryStream();
