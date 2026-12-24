@@ -161,6 +161,52 @@ public class ValueLimitTests
         GC.KeepAlive(held);
     }
 
+    [Theory]
+    [InlineData("(", ")")]
+    [InlineData("/", "")]
+    [InlineData("<< /X (", ") >>")]
+    public void TheBytesOfStringsAndNamesHeldAtTheSameTimeAreBoundedToo(string before, string after)
+    {
+        byte[] file = Packed(20, _ => before + new string('a', 30_000) + after, "");
+        using PdfDocument doc = PdfDocument.Open(file, Limited(held: 2000)); // 128,000 bytes
+        var held = new List<PdfObject>();
+        Over(
+            () =>
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    held.Add(doc.GetObject(10 + i)!);
+                }
+            },
+            "MaxValues");
+        Assert.InRange(held.Count, 2, 5);
+        GC.KeepAlive(held);
+
+        using PdfDocument again = PdfDocument.Open(file, Limited(held: 2000));
+        for (int i = 0; i < 20; i++)
+        {
+            Assert.NotNull(again.GetObject(10 + i));
+        }
+    }
+
+    [Theory]
+    [InlineData("(", ")")]
+    [InlineData("<", ">")]
+    [InlineData("/", "")]
+    public void AStringOverTheBoundByItselfIsNotBuilt(string before, string after)
+    {
+        byte[] file = Packed(1, _ => before + new string('a', 8 << 20) + after, "");
+        using PdfDocument doc = PdfDocument.Open(file, Limited(held: 2000));
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        PdfLimitException e = Assert.Throws<PdfLimitException>(() => doc.GetObject(10));
+        Assert.Contains("too large: more than 128000 bytes", e.Message, StringComparison.Ordinal);
+        Assert.Contains("PdfLimits.MaxValues", e.Message, StringComparison.Ordinal);
+        Assert.Equal(10, e.ObjectNumber);
+
+        // The object stream is decoded (8 MiB) but no copy of the string is made.
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - start, 0, 40L << 20);
+    }
+
     [Fact]
     public void APartOfAnObjectKeepsTheWholeCounted()
     {

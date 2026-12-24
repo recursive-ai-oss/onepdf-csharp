@@ -23,6 +23,8 @@ internal sealed class ObjectParser
     private readonly int _maxDepth;
     private readonly int _maxValues;
     private int _values;
+    private long _textBytes; // of strings, names and keys, after unescaping
+    private readonly long _maxTextBytes;
 
     // The outermost array or dictionary. Those inside refer to it, so it lives for as long as any of them does, and
     // the document's value count watches it.
@@ -44,6 +46,7 @@ internal sealed class ObjectParser
         _resolver = resolver;
         _maxDepth = limits.MaxNestingDepth;
         _maxValues = limits.MaxValuesPerObject;
+        _maxTextBytes = ValueLedger.TextBytesFor(limits.MaxValues);
         _diag = diag;
         _objNum = objectNumber;
         _keepSpelling = resolver?.Doc.KeepsSpelling == true;
@@ -59,11 +62,28 @@ internal sealed class ObjectParser
     public PdfObject? ReadObject(out string? keyword)
     {
         _values = 0;
+        _textBytes = 0;
         _root = null;
-        PdfObject? result = ReadValue(out keyword);
-        if (_root is not null && _values > 0)
+        PdfObject? result;
+        _lx.TextBound = _maxTextBytes;
+        try
         {
-            _resolver?.Doc.Values?.Add(_root, _values, _objNum);
+            result = ReadValue(out keyword);
+        }
+        catch (PdfLimitException e) when (e.PerObject && e.ObjectNumber < 0)
+        {
+            throw new PdfLimitException(e.Message) { ObjectNumber = _objNum, PerObject = true };
+        }
+        finally
+        {
+            _lx.TextRoom = long.MaxValue;
+        }
+
+        // A lone string or name is counted for its bytes.
+        PdfObject? holder = _root ?? result;
+        if (holder is not null && (_values > 0 || _textBytes > 0))
+        {
+            _resolver?.Doc.Values?.Add(holder, _values, _textBytes, _objNum);
         }
 
         return result;
@@ -75,6 +95,7 @@ internal sealed class ObjectParser
         int depth = 0;
         while (true)
         {
+            _lx.TextRoom = _maxTextBytes - _textBytes;
             Token t = _lx.NextToken();
             PdfObject? value = null;
             switch (t.Kind)
@@ -132,6 +153,7 @@ internal sealed class ObjectParser
                     value = real;
                     break;
                 case TokenKind.String:
+                    _textBytes += _lx.TextLength;
                     if (_decrypting is not null && depth > 0 && _stack[depth - 1].Dict is not null && _stack[depth - 1].Key == "Contents")
                     {
                         var stored = new PdfString(t.Bytes!);
@@ -161,6 +183,7 @@ internal sealed class ObjectParser
 
                     break;
                 case TokenKind.Name:
+                    _textBytes += _lx.TextLength;
                     if (depth > 0 && _stack[depth - 1].Dict is not null && _stack[depth - 1].Key is null)
                     {
                         // A dictionary key: no object is needed for it.
