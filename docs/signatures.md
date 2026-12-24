@@ -351,6 +351,13 @@ the certification; the cost of a save therefore does not grow with the number of
 write anyway. Signing that is refused after the update was built leaves the document used: open it again to retry. A full `Save`
 breaks every signature and is not checked.
 
+**Warning when a signature loses its result.** An update can also cost an earlier signature its good result without being refused:
+new page content on a file that is neither certified nor locked, a change that the check can only call unchecked, or a file whose
+structure the check cannot account for once something is appended. `SaveIncremental`, `Sign`, `AddSignaturePlaceholder` and
+`AddDocumentTimestamp` then list those signatures in `PdfDocument.SignaturesAtRisk` and add a warning to `Diagnostics`; the file is
+written all the same, also in strict mode. Read the property right after the call. A signature that was not good before the call is not
+listed. Comparing the update costs about as much as verifying one signature of the file.
+
 **Documents with no pages.** A new signature field is a widget annotation on a page, even an invisible one, so a document whose page
 tree is empty is refused with `PdfSigningError.NoPage` by `Sign`, `AddSignaturePlaceholder` and `AddDocumentTimestamp`. Signing an
 existing unsigned signature field (`FieldName`) does not need a page and still works. A `PageIndex` outside a document that has

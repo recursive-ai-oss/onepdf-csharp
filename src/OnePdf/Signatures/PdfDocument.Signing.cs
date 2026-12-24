@@ -370,6 +370,7 @@ public sealed partial class PdfDocument
             throw new PdfFormatException("The file was rebuilt by scanning, so there is no cross-reference section to chain a signature update to; save it with Save and sign the result.");
         }
 
+        SignaturesAtRisk = [];
         IReadOnlyList<PdfSignature> existing = GetSignatures();
         PdfSigningOptions? so = job.Options;
         (PdfFormField? field, string resolvedName) = ResolveField(job, existing.Count);
@@ -499,9 +500,10 @@ public sealed partial class PdfDocument
         // Whether a certification or a lock forbids the update is decided by the signature check on the update as written; a signer is
         // not asked for a signature that would be refused. A time-stamp is checked with its token, which is what tells it apart.
         bool refusable = earlier.Protects && !job.AllowBreaking;
-        if (refusable && !job.IsDocumentTimestamp)
+        AtRisk atRisk = AtRisk.None;
+        if (earlier.Signatures.Count > 0 && !job.IsDocumentTimestamp)
         {
-            RefuseForbiddenUpdate(earlier, buffer.AsMemory(0, length), ct);
+            atRisk = AssessUpdate(earlier, buffer.AsMemory(0, length), refusable, ct);
         }
 
         byte[] digest = HashRanges(buffer, lt, gt + 1, length, job.Hash);
@@ -511,6 +513,7 @@ public sealed partial class PdfDocument
             job.HoleStart = lt;
             job.HoleEnd = gt + 1;
             job.Digest = digest;
+            Report(atRisk);
             return (buffer, length, new PdfSigningResult(fieldName, job.Reserve, 0, length, false));
         }
 
@@ -540,10 +543,12 @@ public sealed partial class PdfDocument
             buffer[lt + 2 + (2 * i)] = (byte)digits[cms[i] & 15];
         }
 
-        if (refusable && job.IsDocumentTimestamp)
+        if (earlier.Signatures.Count > 0 && job.IsDocumentTimestamp)
         {
-            RefuseForbiddenUpdate(earlier, buffer.AsMemory(0, length), ct);
+            atRisk = AssessUpdate(earlier, buffer.AsMemory(0, length), refusable, ct);
         }
+
+        Report(atRisk);
 
         return (buffer, length, new PdfSigningResult(fieldName, job.Reserve, cms.Length, length, job.Timestamp is not null));
     }

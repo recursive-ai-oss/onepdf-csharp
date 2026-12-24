@@ -3,8 +3,8 @@ using OnePdf.Internal;
 
 namespace OnePdf;
 
-// What a certification or a field lock of a signature in the file forbids an incremental update to do, as the signature check itself
-// sees it: the update is checked before it is written.
+// What an incremental update does to the signatures already in the file, as the signature check itself sees it: the update is checked
+// before it is written. What a certification or a field lock forbids is refused; any other loss of a good result is reported.
 public partial class PdfDocument
 {
     private const int MaxLockedNameParts = 32;
@@ -12,6 +12,20 @@ public partial class PdfDocument
     private const int MaxFieldParts = 10_000;
 
     private EarlierSignatures? _earlier;
+    private HashSet<string>? _reportedAtRisk;
+
+    /// <summary>
+    /// The field names of the signatures that the last <c>Sign</c>, <c>AddSignaturePlaceholder</c>, <c>AddDocumentTimestamp</c> or
+    /// <c>SaveIncremental</c> call on this document cost their good result; empty when there is none, and after a call that threw.
+    /// Such a signature was intact and the changes after it were acceptable before the call, and in what the call wrote
+    /// <see cref="VerifySignatures"/> no longer says so: it finds a change forbidden or not checkable, or cannot tell. Trust in
+    /// certificates plays no part. A warning naming the signature is added to <see cref="Diagnostics"/> once for each, also in
+    /// strict mode: nothing is thrown for it. A signature without a field is listed as an empty string. The newest signature that
+    /// was good is compared first and the older ones only when it loses, so that a call costs one comparison when nothing is lost.
+    /// Where the check itself cannot be made, all signatures are listed. A full <c>Save</c> does not set this; it breaks every
+    /// signature.
+    /// </summary>
+    public IReadOnlyList<string> SignaturesAtRisk { get; private set; } = [];
 
     // Read once from the file as it was opened, so that edits to the signatures or locks do not lift what they forbid.
     private EarlierSignatures ReadEarlierSignatures(CancellationToken ct)
@@ -133,10 +147,116 @@ public partial class PdfDocument
         return deciding;
     }
 
-    // Checks the update at the end of these bytes, and throws when a certification or a lock forbids it.
+    // Checks the update at the end of these bytes. Throws when refusing is asked for and a certification or a lock forbids it;
+    // returns the signatures that were good before and are not any more.
+    private AtRisk AssessUpdate(EarlierSignatures earlier, ReadOnlyMemory<byte> updated, bool refuse, CancellationToken ct)
+    {
+        using var check = new UpdateCheck(this, earlier, updated);
+        if (refuse)
+        {
+            Refuse(earlier, check, ct);
+        }
+
+        try
+        {
+            return new AtRisk(LostBy(earlier, check, ct), Checked: true);
+        }
+        catch (PdfException e) when (e is not PdfSourceChangedException)
+        {
+            // A warning must not stop the call that the caller asked for.
+            return Unchecked(earlier);
+        }
+    }
+
+    private static AtRisk Unchecked(EarlierSignatures earlier) => new([.. earlier.Signatures], Checked: false);
+
+    // The signatures that were good before the update and are not after it. Trust in certificates plays no part.
+    private static List<EarlierSignature> LostBy(EarlierSignatures earlier, UpdateCheck check, CancellationToken ct)
+    {
+        EarlierSignature[] newestFirst = [.. earlier.Signatures.Where(static s => s.Revision >= 0).OrderByDescending(static s => s.Revision)];
+        if (newestFirst.Length == 0)
+        {
+            return [];
+        }
+
+        bool Lost(EarlierSignature s) => check.Before(s, ct) is { Intact: true, Acceptable: true } && !check.After(s, ct).Acceptable;
+
+        // The newest signature that was good answers for the older ones, unless it is the one that loses.
+        EarlierSignature? newest = null;
+        if (check.After(newestFirst[0], ct) is { Intact: true, Acceptable: true })
+        {
+            newest = newestFirst[0];
+        }
+        else
+        {
+            foreach (EarlierSignature s in newestFirst)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (s != newestFirst[0] && !check.IsIntactBefore(s, ct))
+                {
+                    continue;
+                }
+
+                Verdict before = check.Before(s, ct);
+                if (before is { Intact: true, Acceptable: true })
+                {
+                    newest = s;
+                    break;
+                }
+
+                // Older signatures see the same unchecked content, so none of them was good either.
+                if (before is { Intact: true, OnlyUnchecked: true })
+                {
+                    break;
+                }
+            }
+        }
+
+        if (newest is null)
+        {
+            return [];
+        }
+
+        List<EarlierSignature> lost = [];
+        bool newestLost = !check.After(newest, ct).Acceptable;
+        bool unseenCertification = earlier.Certification is { } certified && certified < (check.LevelSeenBy(newest) ?? 4);
+        foreach (EarlierSignature s in newestFirst)
+        {
+            ct.ThrowIfCancellationRequested();
+            bool look = s == newest ? newestLost : (newestLost || (unseenCertification && s.Certifies)) && check.IsIntactBefore(s, ct);
+            if (look && Lost(s))
+            {
+                lost.Add(s);
+            }
+        }
+
+        return lost;
+    }
+
+    private void Report(AtRisk atRisk)
+    {
+        SignaturesAtRisk = [.. atRisk.Signatures.Select(static s => s.Field)];
+        foreach (EarlierSignature s in atRisk.Signatures)
+        {
+            if ((_reportedAtRisk ??= new(StringComparer.Ordinal)).Add(s.Key))
+            {
+                string name = s.Field.Length > 0 ? $"the signature in field '{s.Field}'" : "a signature";
+                _diag.Advise(atRisk.Checked
+                    ? $"What was written costs {name} its good result: the signature check now finds a later change forbidden, or cannot confirm one."
+                    : $"What was written may cost {name} its good result: the update could not be checked.");
+            }
+        }
+    }
+
+    // Throws when a certification or a lock forbids the update at the end of these bytes.
     private void RefuseForbiddenUpdate(EarlierSignatures earlier, ReadOnlyMemory<byte> updated, CancellationToken ct)
     {
         using var check = new UpdateCheck(this, earlier, updated);
+        Refuse(earlier, check, ct);
+    }
+
+    private static void Refuse(EarlierSignatures earlier, UpdateCheck check, CancellationToken ct)
+    {
         foreach (EarlierSignature s in earlier.Signatures)
         {
             if (Find(check.Signatures, s) is null)
@@ -390,6 +510,12 @@ public partial class PdfDocument
     {
         /// <summary>Whether this result can still get worse, so that the signature says something about an update.</summary>
         public bool Counts => Intact && (Acceptable || OnlyUnchecked);
+    }
+
+    // The signatures to warn about; not checked means that they are listed because the check could not be made.
+    private sealed record AtRisk(IReadOnlyList<EarlierSignature> Signatures, bool Checked)
+    {
+        public static AtRisk None { get; } = new([], Checked: true);
     }
 
     // A signature of the file as opened. The byte range and the field tell signatures apart across revisions; the revision it covers

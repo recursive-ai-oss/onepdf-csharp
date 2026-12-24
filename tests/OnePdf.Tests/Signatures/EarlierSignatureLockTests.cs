@@ -1,3 +1,4 @@
+using System.Text;
 using static OnePdf.Tests.Signatures.SigningFixture;
 
 namespace OnePdf.Tests.Signatures;
@@ -355,5 +356,118 @@ public class EarlierSignatureLockTests
         Assert.Equal(0, output.Length);
         doc.Sign(output, Credential(TestPki.Shared.EcSigner), new PdfSigningOptions { FieldName = "New", AllowBreakingCertification = true });
         Assert.True(output.Length > signed.Length);
+    }
+
+    private static void AssertRiskMatches(PdfDocument written, MemoryStream output)
+    {
+        using PdfDocument check = PdfDocument.Open(output.ToArray());
+        PdfSignatureCoverage coverage = check.VerifySignatures().Signatures.First(static s => s.Signature.FieldName == "Sig1").Coverage;
+        bool good = coverage is PdfSignatureCoverage.WholeDocument or PdfSignatureCoverage.EarlierRevisionAllowedChanges;
+        Assert.Equal(good ? [] : ["Sig1"], written.SignaturesAtRisk);
+        Assert.Equal(good ? 0 : 1, written.Diagnostics.Count(static d => d.Message.Contains("its good result")));
+    }
+
+    [Theory]
+    [InlineData("stamp")]
+    [InlineData("flatten")]
+    [InlineData("markup")]
+    public void AnOrdinarySignatureIsNotRefusedButNamed(string action)
+    {
+        byte[] signed = Signed(string.Empty);
+        using PdfDocument doc = PdfDocument.Open(signed, new PdfOpenOptions { AllowEditing = true, Strict = true });
+        Assert.Empty(doc.SignaturesAtRisk);
+        switch (action)
+        {
+            case "stamp":
+                doc.AddTextStamp("DRAFT", doc.AddStandardFont("Helvetica"), 24);
+                break;
+            case "flatten":
+                doc.Flatten();
+                break;
+            default:
+                doc.Pages[0].AddMarkupAnnotation(new PdfMarkupAnnotationOptions
+                {
+                    Kind = PdfMarkupKind.Highlight,
+                    Quads = [PdfMarkupQuad.FromRectangle(new PdfRectangle(20, 195, 80, 212))],
+                });
+                break;
+        }
+
+        using var output = new MemoryStream();
+        doc.SaveIncremental(output);
+        Assert.Equal(["Sig1"], doc.SignaturesAtRisk);
+        AssertRiskMatches(doc, output);
+
+        // A signature that was already not good is not reported again.
+        using PdfDocument again = Editable(output.ToArray());
+        again.RotatePage(0, 90);
+        again.SaveIncremental(Stream.Null);
+        Assert.Empty(again.SignaturesAtRisk);
+    }
+
+
+    // A second definition of the page's content that the cross-reference table does not list.
+    private static byte[] WithLeftover() => SignedPdf.SignWith(
+        SignedPdf.BaseFile(new SignedPdf.Options { PreparedContent = true }, out _), TestPki.Shared.RsaSigner, new CmsSpec());
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ASignatureThatALeftoverObjectVersionCostsIsNamed(bool strict)
+    {
+        byte[] signed = WithLeftover();
+        using PdfDocument doc = PdfDocument.Open(signed, new PdfOpenOptions { AllowEditing = true, Strict = strict });
+        using var output = new MemoryStream();
+        doc.SaveIncremental(output);
+        Assert.Equal(["Sig1"], doc.SignaturesAtRisk);
+        doc.Sign(Stream.Null, Credential(TestPki.Shared.EcSigner), new PdfSigningOptions { FieldName = "New" });
+        Assert.Equal(["Sig1"], doc.SignaturesAtRisk);
+        PdfDiagnostic warning = Assert.Single(doc.Diagnostics, static d => d.Message.Contains("its good result"));
+        Assert.Equal(PdfSeverity.Warning, warning.Severity);
+        Assert.Contains("'Sig1'", warning.Message);
+
+        using PdfDocument check = PdfDocument.Open(output.ToArray());
+        Assert.Equal(PdfSignatureCoverage.Unknown, check.VerifySignatures(Trust).Signatures[0].Coverage);
+    }
+
+    [Fact]
+    public void AFirstSignatureAndAFileWithoutSignaturesAreNotWarnedAbout()
+    {
+        byte[] unsigned = SignedPdf.BaseFile(new SignedPdf.Options { PreparedContent = true }, out _);
+        unsigned = Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(unsigned).Replace("/V 6 0 R", "        "));
+        using PdfDocument doc = Editable(unsigned);
+        doc.SaveIncremental(Stream.Null);
+        doc.Sign(Stream.Null, Credential(TestPki.Shared.EcSigner), new PdfSigningOptions { FieldName = "Sig2" });
+        Assert.Empty(doc.SignaturesAtRisk);
+    }
+
+
+    [Fact]
+    public void EverySignatureThatLosesItsResultIsNamed()
+    {
+        using var second = new MemoryStream();
+        using (PdfDocument doc = Editable(Signed(string.Empty)))
+        {
+            doc.Sign(second, Credential(TestPki.Shared.EcSigner), new PdfSigningOptions { FieldName = "Newer" });
+            Assert.Empty(doc.SignaturesAtRisk);
+        }
+
+        using PdfDocument again = Editable(second.ToArray());
+        again.RotatePage(0, 90);
+        using var output = new MemoryStream();
+        again.SaveIncremental(output);
+        Assert.Equal(["Newer", "Sig1"], again.SignaturesAtRisk.Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(2, "fill-other", false)]
+    [InlineData(2, "rotate", true)]
+    [InlineData(1, "timestamp", false)]
+    public void TheWarningAlsoComesWithTheOptIn(int level, string action, bool warned)
+    {
+        using PdfDocument doc = Editable(Signed(string.Empty, level));
+        using var output = new MemoryStream();
+        Do(doc, action, output, breaking: true);
+        Assert.Equal(warned ? ["Sig1"] : [], doc.SignaturesAtRisk);
     }
 }

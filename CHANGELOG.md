@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `PdfDocument.SignaturesAtRisk` names the signatures that the last signing call or `SaveIncremental` cost their good result, and `Diagnostics` gets a warning for each.
+
 ### Changed
 
 - A program that saves changes a certification or a field lock forbids into a signed document now gets `PdfSigningException` (`CertificationForbidsChanges`) and nothing is written: `SaveIncremental`, `Sign`, `AddSignaturePlaceholder` and `AddDocumentTimestamp`. Before, `SaveIncremental` wrote them and the signature became invalid. Set `AllowBreakingCertification` in the save, signing or time-stamp options to write them anyway.

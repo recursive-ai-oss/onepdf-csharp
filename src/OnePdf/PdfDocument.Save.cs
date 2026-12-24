@@ -84,23 +84,28 @@ public sealed partial class PdfDocument
             throw new ArgumentException("The stream is not writable.", nameof(output));
         }
 
+        SignaturesAtRisk = [];
         EarlierSignatures earlier = ReadEarlierSignatures(cancellationToken);
-        if (!earlier.Protects || options.AllowBreakingCertification)
-        {
-            AppendUpdate(output, options, cancellationToken);
-            return;
-        }
-
-        if (_source.Length > int.MaxValue / 2)
+        bool refuse = earlier.Protects && !options.AllowBreakingCertification;
+        bool tooLarge = _source.Length > int.MaxValue / 2;
+        if (refuse && tooLarge)
         {
             throw new PdfLimitException("The file is too large to check the update in memory (more than 1 GiB).");
+        }
+
+        if (earlier.Signatures.Count == 0 || tooLarge)
+        {
+            AppendUpdate(output, options, cancellationToken);
+            Report(Unchecked(earlier));
+            return;
         }
 
         // The update is checked whole, so it is held back until it has passed.
         var held = new MemoryStream();
         AppendUpdate(held, options, cancellationToken);
-        RefuseForbiddenUpdate(earlier, held.GetBuffer().AsMemory(0, checked((int)held.Length)), cancellationToken);
+        AtRisk atRisk = AssessUpdate(earlier, held.GetBuffer().AsMemory(0, checked((int)held.Length)), refuse, cancellationToken);
         held.WriteTo(output);
+        Report(atRisk);
     }
 
     private void AppendUpdate(Stream output, PdfSaveOptions options, CancellationToken cancellationToken)
