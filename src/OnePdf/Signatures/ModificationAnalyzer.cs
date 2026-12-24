@@ -1,3 +1,4 @@
+using System.Text;
 using System.Linq;
 
 namespace OnePdf.Internal;
@@ -129,8 +130,20 @@ internal static class ModificationAnalyzer
         }
 
         var locks = new List<PdfSignatureLock>();
+        var alsoRead = new HashSet<int>();
+        bool permissionUnreadable = DocMdpPermissionUnreadable(revs[r]);
         foreach (PdfSignature other in doc.GetSignatures())
         {
+            if (other.Range.Status == PdfByteRangeStatus.Valid && other.Range.Revision <= r)
+            {
+                alsoRead.UnionWith(other.LockHolders);
+                permissionUnreadable |= other.PermissionUnreadable;
+                if (other.LocksEveryField)
+                {
+                    locks.Add(EveryField);
+                }
+            }
+
             if (other.FieldLock is { } l && other.Range.Status == PdfByteRangeStatus.Valid && other.Range.Revision <= r)
             {
                 locks.Add(l);
@@ -219,14 +232,31 @@ internal static class ModificationAnalyzer
         }
 
         ClassifyNewObjects(ctx, fresh, rootCategory, changes, newest, ct);
+        if (permissionUnreadable)
+        {
+            gaveUp.Add(UnreadablePermission);
+        }
+
         if (prefix is not null)
         {
-            CompareWithSigned(doc, prefix, level, approvalOnly, locks, revs, r, changes, gaveUp, options, checks, refusedAdditions, ct);
+            CompareWithSigned(doc, prefix, level, approvalOnly, locks, revs, r, changes, gaveUp, options, checks, refusedAdditions, alsoRead, numbers, ct);
         }
 
         if (ctx.GaveUp)
         {
             gaveUp.Add(ListsTooLong);
+        }
+
+        if (prefix is not null)
+        {
+            try
+            {
+                gaveUp.AddRange(RepairCheck.Find(doc, prefix, revs, r, numbers, alsoRead, ct));
+            }
+            catch (PdfException e) when (e is not PdfSourceChangedException)
+            {
+                gaveUp.Add(e.Message);
+            }
         }
 
         RefuseRespelled(doc, signed, respelled, changes);
@@ -327,7 +357,8 @@ internal static class ModificationAnalyzer
 
     // The second half of the analysis: the signed bytes are opened as a document of their own and compared with the current one.
     private static void CompareWithSigned(PdfDocument doc, PdfDocument prefix, int? level, bool approvalOnly, List<PdfSignatureLock> locks,
-        IReadOnlyList<PdfRevision> revs, int r, List<PdfSignatureChange> changes, List<string> gaveUp, PdfSignatureVerifyOptions options, SignatureChecks checks, HashSet<int> refusedAdditions, CancellationToken ct)
+        IReadOnlyList<PdfRevision> revs, int r, List<PdfSignatureChange> changes, List<string> gaveUp, PdfSignatureVerifyOptions options, SignatureChecks checks, HashSet<int> refusedAdditions, HashSet<int> alsoRead,
+        IReadOnlySet<int> changed, CancellationToken ct)
     {
         int last = revs.Count - 1;
         try
@@ -342,8 +373,16 @@ internal static class ModificationAnalyzer
                 approvalOnly = false;
             }
 
+            bool permissionUnreadable = DocMdpPermissionUnreadable(asSigned);
             foreach (PdfSignature other in prefix.GetSignatures())
             {
+                alsoRead.UnionWith(other.LockHolders);
+                permissionUnreadable |= other.PermissionUnreadable;
+                if (other.LocksEveryField)
+                {
+                    allLocks.Add(EveryField);
+                }
+
                 if (other.FieldLock is { } l)
                 {
                     allLocks.Add(l);
@@ -355,9 +394,15 @@ internal static class ModificationAnalyzer
                 }
             }
 
+            if (permissionUnreadable && !gaveUp.Contains(UnreadablePermission))
+            {
+                gaveUp.Add(UnreadablePermission);
+            }
+
             int effective = level ?? 2;
             var judge = new Context(doc, asSigned, revs[last], effective, approvalOnly, allLocks, revs, r + 1, last, checks, ct);
-            IReadOnlyCollection<SignedDifference>? differences = SignedContentComparer.Compare(doc, prefix, revs[last], revs, options, checks, judge, effective, refusedAdditions, ct);
+            IReadOnlyCollection<SignedDifference>? differences = SignedContentComparer.Compare(doc, prefix, revs[last], revs, options, checks, judge, effective, refusedAdditions, alsoRead,
+                RepairCheck.ChangesTheForm(prefix, revs, changed, ct), gaveUp, ct);
             if (differences is null)
             {
                 gaveUp.Add("the documents are too large to compare");
@@ -476,6 +521,30 @@ internal static class ModificationAnalyzer
         && (d.ContainsKey("Rect") || d.ContainsKey("FT") || d.ContainsKey("Kids") || d.GetRaw("Type") is PdfName { Value: "Page" or "Pages" });
 
     private static bool IsUnreadable(PdfObject o) => o is PdfName name && name.Value.StartsWith(UnreadablePrefix, StringComparison.Ordinal);
+
+    private const string UnreadablePermission = "a permission level cannot be read: its /P is not an integer";
+
+    private static readonly PdfSignatureLock EveryField = new(PdfLockAction.All, [], null);
+
+    // Whether the certifying signature that /Perms names has a DocMDP transform with a /P that is no integer.
+    private static bool DocMdpPermissionUnreadable(PdfRevision rev)
+    {
+        if (rev.Catalog?.GetDictionary("Perms")?.GetDictionary("DocMDP") is not { } sd || sd.Get("Reference") is not PdfArray refs)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < Math.Min(refs.Count, MaxReferences); i++)
+        {
+            if (refs[i] is PdfDictionary t && t.GetName("TransformMethod") == "DocMDP"
+                && PdfSignature.IsUnreadablePermission(t.GetDictionary("TransformParams")))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     internal static int? DocMdpLevel(PdfRevision rev)
     {
@@ -828,7 +897,7 @@ internal static class ModificationAnalyzer
             _checks = checks;
             _ct = ct;
             _listBudget = (1L << 22) + doc.FileLength;
-            _lockFields = [.. locks.Select(static l => l.Fields.ToHashSet())];
+            _lockFields = [.. locks.Select(static l => l.Fields.Select(SplitAtPeriods).ToHashSet())];
             _revs = revs;
             _first = first;
             _lastRev = lastRev;
@@ -1404,8 +1473,14 @@ internal static class ModificationAnalyzer
             return found;
         }
 
+        /// <summary>The locks in force.</summary>
+        public IReadOnlyList<PdfSignatureLock> Locks => _locks;
+
+        /// <summary>The field names each lock lists, as they are compared.</summary>
+        public IReadOnlyList<HashSet<string>> LockNames => _lockFields;
+
         /// <summary>Whether a signature's lock covers this field.</summary>
-        public bool IsFieldLocked(PdfDictionary field) => FieldName(field) is { } name && IsLocked(name);
+        public bool IsFieldLocked(PdfDictionary field) => _locks.Count > 0 && FieldName(field) is { } name && IsLocked(name);
 
         private const int MaxLockedName = 4096;
 
@@ -1420,7 +1495,7 @@ internal static class ModificationAnalyzer
             for (int i = 0; i < _locks.Count; i++)
             {
                 PdfSignatureLock l = _locks[i];
-                if (l.Action == PdfLockAction.All || (l.Action == PdfLockAction.Include && Covers(_lockFields[i], field))
+                if (l.Action == PdfLockAction.All || l.Unreadable || (l.Action == PdfLockAction.Include && Covers(_lockFields[i], field))
                     || (l.Action == PdfLockAction.Exclude && !_lockFields[i].Contains(field)))
                 {
                     return true;
@@ -1481,10 +1556,19 @@ internal static class ModificationAnalyzer
         {
             var parts = new List<string>();
             PdfDictionary? cur = d;
+            int bytes = 0;
             for (int i = 0; i < MaxFieldDepth && cur is not null; i++)
             {
                 if (cur.GetString("T") is { } t)
                 {
+                    // A name this long is not looked up part by part, so it is not decoded either; reading it is paid for.
+                    bytes += t.Bytes.Length;
+                    WorkMeter.Charge(t.Bytes.Length);
+                    if (bytes > 4 * MaxLockedName)
+                    {
+                        return TooDeepField;
+                    }
+
                     parts.Add(t.GetText());
                 }
 
@@ -1502,7 +1586,26 @@ internal static class ModificationAnalyzer
             }
 
             parts.Reverse();
-            return string.Join('.', parts);
+            return SplitAtPeriods(string.Join('.', parts));
+        }
+
+        // A full name is split at every period and empty parts are dropped, so that names compare alike however they are written.
+        private static string SplitAtPeriods(string name)
+        {
+            ReadOnlySpan<char> rest = name.AsSpan().Trim('.');
+            if (!rest.Contains("..", StringComparison.Ordinal))
+            {
+                return rest.Length == name.Length ? name : rest.ToString();
+            }
+
+            var kept = new StringBuilder();
+            for (int twice = rest.IndexOf("..", StringComparison.Ordinal); twice >= 0; twice = rest.IndexOf("..", StringComparison.Ordinal))
+            {
+                kept.Append(rest[..(twice + 1)]);
+                rest = rest[(twice + 1)..].TrimStart('.');
+            }
+
+            return kept.Append(rest).ToString();
         }
 
         private bool IsAnnotArray(int n)

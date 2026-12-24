@@ -38,7 +38,7 @@ internal sealed class SignatureChecks
 /// that leaves the page readable", or neither, in which case the change is reported as one that could not be checked. A viewer also
 /// draws annotations and fields that have no <c>/AP</c>, from their other entries, so a missing appearance is never enough by itself.
 /// </summary>
-internal sealed class LaterContent
+internal sealed partial class LaterContent
 {
     private static readonly string[] FieldContent = ["V", "DV", "RV", "MK", "Opt", "AS"];
 
@@ -57,6 +57,10 @@ internal sealed class LaterContent
     private long _appearanceBytes; // What may still be decoded to judge appearances.
     private long _nodes;
     private readonly long _walkBudget;
+    private readonly Dictionary<int, ValueSet?> _valuesSet = [];
+    private static readonly string[] ValueEntries = ["V", "RV", "I"];
+
+    private sealed record ValueSet(PdfObject? Value, bool FitsText, bool FitsChoice);
 
     public LaterContent(PdfDocument doc, PdfRevision signed, PdfRevision current, IReadOnlyList<PdfRevision> revs, PdfSignatureVerifyOptions options, SignatureChecks checks, CancellationToken ct)
     {
@@ -95,6 +99,7 @@ internal sealed class LaterContent
         _nodes -= old + (long)now;
         if (_nodes < 0)
         {
+            NamesToJudge = true;
             return "has too many entries to check";
         }
 
@@ -132,6 +137,9 @@ internal sealed class LaterContent
                 added.Add(raw);
             }
         }
+
+        // An added or removed field or widget can bring or take a value of a name.
+        NamesToJudge |= added.Count > 0 || kept.Count + nextDirect < old;
 
         // Where the list is refused before its additions are judged, those that show something are refused with it.
         string Refuse(string why)
@@ -272,7 +280,29 @@ internal sealed class LaterContent
     /// <summary>Whether a viewer would draw nothing for this annotation or field, and runs nothing for it.</summary>
     public bool ShowsNothing(bool signed, PdfObject raw) => ShowsNothing(signed ? _signed : _current, raw);
 
-    private bool ShowsNothing(PdfRevision rev, PdfObject raw)
+    private bool ShowsNothing(PdfRevision rev, PdfObject raw) => Noting(rev, () => ShowsNothingUnnoted(rev, raw));
+
+    // What a judgement reads of the signed revision has to be readable as written, so its object numbers are noted.
+    private T Noting<T>(PdfRevision rev, Func<T> read)
+    {
+        if (rev != _signed)
+        {
+            return read();
+        }
+
+        HashSet<int>? outer = rev.Reads;
+        rev.Reads = _alsoRead;
+        try
+        {
+            return read();
+        }
+        finally
+        {
+            rev.Reads = outer;
+        }
+    }
+
+    private bool ShowsNothingUnnoted(PdfRevision rev, PdfObject raw)
     {
         if (DictionaryOf(rev, raw) is not { } d)
         {
@@ -685,79 +715,30 @@ internal sealed class LaterContent
         ValueChanged(_signed.Resolve(Inherited(_signed, signed, "V")), _current.Resolve(Inherited(_current, current, "V")), FieldType(_signed, signed));
 
     /// <summary>
-    /// The signed fields and widgets that take a value they did not hold from a parent, and may not be filled in that way:
-    /// each with the number of the object, and whether that is only not checked rather than not allowed. A field with a value
-    /// of its own takes none, and new ones are the business of the rules for additions. Ends with number -1 when the fields
-    /// cannot be read completely.
+    /// The signed fields and widgets that may not take a value an update set, changed or removed: those below the field it is set
+    /// on, and those of the same full name or below that name. Each with the number of the object, and whether that is only not
+    /// checked rather than not allowed. A value of its own does not take a field out, and new names are the business of the rules
+    /// for additions. The fields below are
+    /// judged only where a signed field changed its value. Ends with number -1 when the fields cannot be read completely.
     /// </summary>
-    public IEnumerable<(int Number, bool Unchecked)> InheritedFills(Func<PdfDictionary, bool> isLocked)
+    public IEnumerable<(int Number, bool Unchecked)> InheritedFills(bool below, Func<PdfDictionary, bool> isLocked,
+        IReadOnlyList<PdfSignatureLock> locks, IReadOnlyList<HashSet<string>> lockNames) =>
+        (below ? FillsBelow(isLocked) : []).Concat(SameNameFills(locks, lockNames));
+
+    private IEnumerable<(int Number, bool Unchecked)> FillsBelow(Func<PdfDictionary, bool> isLocked)
     {
-        if (_current.Catalog is not { } catalog || Get(_current, catalog, "Pages") is not PdfDictionary root)
+        if (Reach(_current, forNames: false) is not { } fields)
         {
             yield return (-1, true);
             yield break;
         }
 
-        long left = _walkBudget; // Every annotation of every page is visited, however many there are.
-        var work = new Stack<(PdfObject Raw, bool Page)>();
-        var seen = new HashSet<(int, bool)>();
-        bool Push(PdfObject? list, bool page)
-        {
-            if (list is null or PdfNull)
-            {
-                return true;
-            }
-
-            if (list is not PdfArray a || a.Count > left)
-            {
-                return false;
-            }
-
-            left -= a.Count;
-            for (int i = 0; i < a.Count; i++)
-            {
-                work.Push((a.GetRaw(i), page));
-            }
-
-            return true;
-        }
-
-        PdfObject? acroForm = Get(_current, catalog, "AcroForm");
-        bool read = !IsOdd(acroForm) && (acroForm is not PdfDictionary form || Push(Get(_current, form, "Fields"), page: false));
-        work.Push((root.Reference is { } top ? top : root, true));
-        while (read && work.Count > 0)
+        var listedUnder = fields.Listers.ToDictionary(static l => l.Key, static l => l.Value[0]);
+        bool read = true;
+        foreach (PdfDictionary d in fields.Reached)
         {
             _ct.ThrowIfCancellationRequested();
-            (PdfObject raw, bool page) = work.Pop();
-            if (raw is PdfReference r && !seen.Add((r.Number, page)))
-            {
-                continue;
-            }
-
-            PdfObject? node = _current.Resolve(raw);
-            if (node is not PdfDictionary d)
-            {
-                read = node is not PdfStream; // a viewer may read its dictionary; a stray number or name is nothing
-                continue;
-            }
-
-            // Page tree nodes lead to the annotations; fields lead to their kids.
-            if (page)
-            {
-                if (d.GetRaw("Kids") is not null)
-                {
-                    read = Push(Get(_current, d, "Kids"), page: true);
-                }
-                else
-                {
-                    read = Push(Get(_current, d, "Annots"), page: false);
-                }
-
-                continue;
-            }
-
-            read = Push(Get(_current, d, "Kids"), page: false);
-            if (!IsWidget(_current, d) || Get(_current, d, "V") is not (null or PdfNull) || Get(_current, d, "Parent") is null or PdfNull)
+            if (!IsWidget(_current, d) || (Get(_current, d, "Parent") is null or PdfNull && !listedUnder.ContainsKey(Identity(d))))
             {
                 continue;
             }
@@ -766,10 +747,12 @@ internal sealed class LaterContent
             {
                 read = false;
             }
-            else if (InheritedFill(d, isLocked) is { } finding)
+            else if (InheritedFill(d, listedUnder, isLocked) is { } finding)
             {
                 yield return finding;
             }
+
+            read &= _nodes >= 0;
         }
 
         if (!read)
@@ -778,41 +761,133 @@ internal sealed class LaterContent
         }
     }
 
-    private (int Number, bool Unchecked)? InheritedFill(PdfDictionary node, Func<PdfDictionary, bool> isLocked)
+    /// <summary>Whether a field's own /V, /RV or /I is set, changed or removed: what the fields below it are then judged for.</summary>
+    public bool SetsValueEntry(PdfDictionary signed, PdfDictionary current) =>
+        Array.Exists(ValueEntries, k => !Same(Get(_signed, signed, k), Get(_current, current, k)));
+
+    private static bool Same(PdfObject? a, PdfObject? b) => a is null || b is null ? a is null && b is null : ModificationAnalyzer.DeepEqual(a, b);
+
+    // What an update set on a numbered field, or null when it left the value as signed. Read once however many fields are below.
+    private ValueSet? ValueSetOn(PdfDictionary field)
     {
-        // A dictionary written directly in a list has no number of its own: what it held is what its parent held.
-        PdfDictionary? held = node;
-        for (int i = 0; i < LaterContentLimits.MaxDepth && held is { Reference: null }; i++)
+        if (field.Reference is not { } reference)
         {
-            held = Get(_current, held, "Parent") as PdfDictionary;
+            return null; // written inside another object, which is compared as a whole
         }
 
+        if (!_valuesSet.TryGetValue(reference.Number, out ValueSet? set))
+        {
+            PdfDictionary signed = _signed.Resolve(reference) as PdfDictionary ?? new PdfDictionary();
+            if (SetsValueEntry(signed, field))
+            {
+                PdfObject? value = Get(_current, field, "V");
+                _nodes -= value is PdfArray a ? a.Count : 0;
+                set = new ValueSet(value, Fits("Tx", value), Fits("Ch", value));
+            }
+
+            _valuesSet.Add(reference.Number, set);
+        }
+
+        return set;
+    }
+
+    private static object Identity(PdfDictionary d) => d.Reference is { } r ? r.Number : d;
+
+    // The dictionary itself and every field above it, by /Parent and by the lists that name it; null when that goes too far.
+    private List<PdfDictionary>? Above(PdfDictionary node, Dictionary<object, PdfDictionary> listedUnder)
+    {
+        var chain = new List<PdfDictionary> { node };
+        var seen = new HashSet<object> { Identity(node) };
+        for (int i = 0; i < chain.Count; i++)
+        {
+            _nodes--;
+            if (chain.Count > 2 * LaterContentLimits.MaxDepth)
+            {
+                return null;
+            }
+
+            if (Get(_current, chain[i], "Parent") is PdfDictionary parent && seen.Add(Identity(parent)))
+            {
+                chain.Add(parent);
+            }
+
+            if (listedUnder.TryGetValue(Identity(chain[i]), out PdfDictionary? lister) && seen.Add(Identity(lister)))
+            {
+                chain.Add(lister);
+            }
+        }
+
+        return chain;
+    }
+
+    // ISO 32000-2 12.7.4.1 gives a field's own entry precedence over one above it, but not every reader goes by that. So a value
+    // set on a field is judged for every field below it, one with a value of its own included, and where the dictionaries on the
+    // way up disagree about what the field is, the stricter of them counts.
+    private (int Number, bool Unchecked)? InheritedFill(PdfDictionary node, Dictionary<object, PdfDictionary> listedUnder, Func<PdfDictionary, bool> isLocked)
+    {
+        if (Above(node, listedUnder) is not { } chain)
+        {
+            return (-1, true);
+        }
+
+        // A dictionary written directly in a list has no number of its own: what it held is what the field around it held.
+        PdfDictionary? held = chain.Find(static d => d.Reference is not null);
         if (held?.Reference is not { } reference || _signed.Resolve(reference) is not PdfDictionary signed)
         {
             return null;
         }
 
-        PdfObject? before = _signed.Resolve(Inherited(_signed, signed, "V"));
-        PdfObject? after = _current.Resolve(Inherited(_current, node, "V"));
-        string? type = FieldType(_current, node);
-        if (!ValueChanged(before, after, type))
+        var set = new List<ValueSet>();
+        var types = new HashSet<string?>();
+        long flags = 0;
+        foreach (PdfDictionary current in chain)
+        {
+            if (current != node && ValueSetOn(current) is { } above)
+            {
+                set.Add(above);
+            }
+
+            if (Name(_current, current, "FT") is { } own)
+            {
+                types.Add(own);
+            }
+
+            flags |= (long)(Number(Get(_current, current, "Ff")) ?? 0);
+        }
+
+        if (set.Count == 0)
         {
             return null;
         }
 
-        long flags = (long)(Number(_current.Resolve(Inherited(_current, node, "Ff"))) ?? 0);
-        if ((type != "Sig" && (flags & 1) != 0) || (type == "Btn" && (flags & (1 << 16)) != 0) || isLocked(node))
+        // Only a signature field may be signed although it is read-only; any other value set there is a value like any other.
+        bool signing = types.Count == 1 && types.Contains("Sig") && set.TrueForAll(s => IsSignature(_current, node, s.Value));
+        bool readOnly = (flags & 1) != 0 && !signing;
+        if (readOnly || ((flags & (1 << 16)) != 0 && types.Contains("Btn")) || isLocked(node))
         {
             return (reference.Number, false);
         }
 
-        bool fits = type switch
+        if (types.Count == 0)
+        {
+            types.Add(null);
+        }
+
+        PdfObject? before = _signed.Resolve(held == node ? Inherited(_signed, signed, "V") : node.GetRaw("V") ?? Inherited(_signed, signed, "V"));
+        bool fits = types.All(type => type switch
         {
             // Signing a field that is split from its widget: the signature rules judge the field.
-            "Sig" => IsSignature(_current, node, after),
+            "Sig" => before is null && set.TrueForAll(s => IsSignature(_current, node, s.Value)),
             "Btn" => false,
-            _ => IsEmpty(before, type) && Fits(type, after) && ShowedNothing(signed),
-        };
+            _ => IsEmpty(before, type) && set.TrueForAll(s => s.Value is null || (type == "Tx" && s.FitsText) || (type == "Ch" && s.FitsChoice)),
+        });
+
+        // What the field and everything below it showed when signed; a signature field is judged by the rules for signatures.
+        if (fits && !types.Contains("Sig"))
+        {
+            fits = ShowedNothing(signed) && (held == node || ShowedNothing(node));
+        }
+
         return fits ? null : (reference.Number, true);
     }
 
@@ -864,7 +939,9 @@ internal sealed class LaterContent
         return true;
     }
 
-    private bool PaintsNothing(PdfRevision rev, PdfDictionary d) => Get(rev, d, "AP") switch
+    private bool PaintsNothing(PdfRevision rev, PdfDictionary d) => Noting(rev, () => PaintsNothingUnnoted(rev, d));
+
+    private bool PaintsNothingUnnoted(PdfRevision rev, PdfDictionary d) => Get(rev, d, "AP") switch
     {
         null => true,
         PdfDictionary ap => ap.Keys.All(k => Streams(rev, Get(rev, ap, k)).All(s => Passes(rev, s, AppearanceReader.Nothing))),
@@ -993,11 +1070,26 @@ internal sealed class LaterContent
     }
 
     // The font is in the appearance's own resources or else in the form's /DR, and is not one that draws with content (Type 3).
-    private static bool IsPlainFont(PdfRevision rev, PdfDictionary? resources, string name)
+    private bool IsPlainFont(PdfRevision rev, PdfDictionary? resources, string name)
     {
         PdfObject? Find(PdfDictionary? from) => from is not null && Get(rev, from, "Font") is PdfDictionary fonts ? Get(rev, fonts, name) : null;
         var form = rev.Catalog is { } catalog ? Get(rev, catalog, "AcroForm") as PdfDictionary : null;
-        PdfObject? font = Find(resources) ?? Find(form is null ? null : Get(rev, form, "DR") as PdfDictionary);
+        PdfObject? font = Find(resources);
+        if (font is null && form is not null)
+        {
+            // What /DR gives may well be unchanged, signed objects, so their numbers are noted.
+            HashSet<int>? outer = rev.Reads;
+            rev.Reads = _alsoRead;
+            try
+            {
+                font = Find(Get(rev, form, "DR") as PdfDictionary);
+            }
+            finally
+            {
+                rev.Reads = outer;
+            }
+        }
+
         return font is PdfDictionary f && Name(rev, f, "Subtype") is "Type1" or "MMType1" or "TrueType" or "Type0";
     }
 
@@ -1108,7 +1200,12 @@ internal sealed class LaterContent
         bool read;
         try
         {
-            read = ReadSignedForm(settings, drawn, ref only, ref usesDefaults);
+            (read, only, usesDefaults) = Noting(_signed, () =>
+            {
+                bool signatures = true, defaults = false;
+                bool all = ReadSignedForm(settings, drawn, ref signatures, ref defaults);
+                return (all, signatures, defaults);
+            });
         }
         catch (PdfException e) when (e is not PdfSourceChangedException)
         {

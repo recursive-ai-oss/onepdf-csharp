@@ -152,6 +152,17 @@ part, the whole file is searched for other definitions of the objects in use; a 
 object stream that can't be decoded or is larger than the search reads (32 MiB decoded, far beyond what PDF writers produce). Blanks and NUL
 bytes alone after the signed part, within the 1,024 bytes, don't start the search.
 
+**What the check relies on must be readable as written.** Once something was changed after signing, the objects compared must not need
+repair, in the signed revision or in an update: the changed objects and, for a change in a form, the fields above and below with what
+holds their entries. When an update adds an object, this covers every object of the signed revision, because any of them could refer to
+it. Needing repair means, for example: something left over where a value has ended, a missing `endobj`, a stray or unclosed bracket, a
+malformed string, name or number, a key twice with different values, a comment with bytes other than printable ASCII and tab, a value that
+is only a reference, or a wrong `/Length`. The result is then `Unknown`.
+
+The result is also `Unknown` if a form's value or one of its form-wide entries may have changed and any field or widget has an entry of
+the wrong type, such as a `/Ff` that is not an integer. After a change to the form's default resources or settings, every field must be
+readable without repair.
+
 An honest file that needs tolerance in any of these places gets `Unknown` too. A document time-stamp counts as one only when a signature
 field holds it and its digest and signature match the bytes it covers.
 
@@ -168,7 +179,10 @@ form filling and signing, 3 also annotations. A field lock's `/P` can lower it. 
   or `/CreationDate`. Any other added or changed annotation couldn't be checked.
 - **Field locks:** a `/Lock` dictionary on a signature field, or a FieldMDP transform in the signature's `/Reference`, of this or an
   earlier signature: `All`, `Include` or `Exclude` with field names. A name in an `Include` list also covers the
-  fields below it. A change to a locked field is not allowed whatever the level.
+  fields below it. A change to a locked field is not allowed whatever the level. A `/Fields` list that cannot be read in full
+  (not an array, a name that is not a string, or more than 100,000 names) locks every field. So does a `/Lock` or
+  FieldMDP transform that does not say what it locks (no `/Action` of the three, or a `/Lock` that is not a dictionary). Where such
+  a dictionary or a DocMDP transform has a `/P` that is not an integer, a changed file is `Unknown`.
 
 #### What counts as showing nothing
 
@@ -201,6 +215,8 @@ Flate-compressed form of up to 1 MiB decoded. Anything the check doesn't know co
   signed appearance draws a background or border couldn't be checked) and a list box has no selection. The new appearance may hold
   only what ordinary form tools write (text, paths and colours, no images or other objects) and must stay in the field's box. A later
   update may correct the value again.
+- **Fields with the same full name** are one field and are judged together: filling one is allowed only if each of them may be
+  filled, and a lock on the name covers all of them. Names are compared part by part, so `total.` is `total`.
 - **Check boxes and radio buttons:** any change to the value or state (`/V`, `/AS`) after signing couldn't be checked.
 - **Changing a value that was already there**, or an appearance without the value, couldn't be checked.
 - **Not allowed:** changing a read-only field, a push button's appearance, or an unsigned signature field's appearance.

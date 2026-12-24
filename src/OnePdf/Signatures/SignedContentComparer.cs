@@ -75,12 +75,18 @@ internal sealed class SignedContentComparer
 
     /// <summary>The differences, or null when the walk reached a bound and its result is incomplete.</summary>
     public static IReadOnlyCollection<SignedDifference>? Compare(PdfDocument doc, PdfDocument signed, PdfRevision current,
-        IReadOnlyList<PdfRevision> revisions, PdfSignatureVerifyOptions options, SignatureChecks checks, ModificationAnalyzer.Context judge, int level, ISet<int> refusedAdditions, CancellationToken ct)
+        IReadOnlyList<PdfRevision> revisions, PdfSignatureVerifyOptions options, SignatureChecks checks, ModificationAnalyzer.Context judge, int level, ISet<int> refusedAdditions, ISet<int> alsoRead, bool formChanged, List<string> gaveUp, CancellationToken ct)
     {
         var later = new LaterContent(doc, signed.Revisions[^1], current, revisions, options, checks, ct);
         var comparer = new SignedContentComparer(doc, signed.Revisions[^1], current, later, judge, level, ct);
         bool complete = comparer.Run(signed);
         refusedAdditions.UnionWith(later.RefusedAdditions);
+        if ((formChanged || comparer._valueChanged || later.NamesToJudge) && later.WrongEntryType() is { } wrong)
+        {
+            gaveUp.Add(wrong);
+        }
+
+        alsoRead.UnionWith(later.AlsoRead);
         return complete ? comparer._differences.Values : null;
     }
 
@@ -152,7 +158,7 @@ internal sealed class SignedContentComparer
             Process(_work.Pop());
         }
 
-        if (_valueChanged)
+        if (_valueChanged || _later.NamesToJudge)
         {
             CompareInheritedValues(catalog);
         }
@@ -167,13 +173,13 @@ internal sealed class SignedContentComparer
         return true;
     }
 
-    // A value set on a field is also the value of every field below it that has none of its own.
+    // A value set on a field is judged for every field below it, and for every field of its name.
     private void CompareInheritedValues(PdfDictionary catalog)
     {
-        foreach ((int number, bool unchecked_) in _later.InheritedFills(_judge.IsFieldLocked))
+        foreach ((int number, bool unchecked_) in _later.InheritedFills(_valueChanged, _judge.IsFieldLocked, _judge.Locks, _judge.LockNames))
         {
             Add(new SignedDifference(number >= 0 ? number : catalog.Reference?.Number ?? -1, PdfChangeCategory.FormFieldValue,
-                "a value was set that another field takes from its parent" + (unchecked_ ? ", which could not be checked" : " and may not be given"),
+                "a value was set on a field above this one or of its name" + (unchecked_ ? ", which could not be checked" : " and may not be given"),
                 unchecked_));
         }
     }
@@ -320,6 +326,7 @@ internal sealed class SignedContentComparer
             // An entry that pointed nowhere when signed, or points nowhere now, adds or removes an annotation or a field.
             if (x is null || y is null)
             {
+                _later.NamesToJudge = true;
                 if (_level < (item.Mode == Mode.Field && x is null ? 2 : 3))
                 {
                     Report(item, "an annotation or field");
@@ -536,6 +543,8 @@ internal sealed class SignedContentComparer
     {
         string? subtype = a.GetName("Subtype");
         bool field = subtype == "Widget" || (subtype is null && (item.Mode == Mode.Field || a.ContainsKey("FT") || a.ContainsKey("T")));
+        // A list takes a dictionary for a widget on less than this comparison does.
+        _later.NamesToJudge |= !field && _later.SetsValueEntry(a, b);
         if (!field && _level >= 3)
         {
             CompareChangedAnnotation(a, b, item);
@@ -548,7 +557,7 @@ internal sealed class SignedContentComparer
         {
             free = _judge.FreeFieldKeys(a, b, item.Number);
             soft = _later.RestrictField(free, a, b, item.Number, ModificationAnalyzer.FillKeys, ModificationAnalyzer.AnnotKeys);
-            _valueChanged |= _later.HoldsAnotherValue(a, b);
+            _valueChanged |= _later.HoldsAnotherValue(a, b) || _later.SetsValueEntry(a, b);
         }
 
         foreach (string key in Keys(a, b))
@@ -615,6 +624,7 @@ internal sealed class SignedContentComparer
 
         if (a is null)
         {
+            _later.NamesToJudge |= b.GetRaw("Fields") is not null;
             _judge.Current = item.Number;
             ModificationAnalyzer.Verdict verdict = _judge.AcroFormVerdict(null, b);
             if (!verdict.Allowed)

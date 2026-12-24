@@ -164,11 +164,13 @@ public sealed class PdfSignature
 
     private void ReadReferences()
     {
+        NoteHolders(Dictionary, "Reference");
         PdfObject? refs = Dictionary.Get("Reference");
         if (refs is PdfArray arr)
         {
             for (int i = 0; i < Math.Min(arr.Count, 16); i++)
             {
+                Note(arr.GetRaw(i));
                 if (arr[i] is not PdfDictionary r)
                 {
                     continue;
@@ -176,6 +178,17 @@ public sealed class PdfSignature
 
                 string? method = r.GetName("TransformMethod");
                 PdfDictionary? p = r.GetDictionary("TransformParams");
+                Note(r.GetRaw("TransformParams"));
+                if (method is "DocMDP" or "FieldMDP")
+                {
+                    PermissionUnreadable |= IsUnreadablePermission(p);
+                }
+
+                if (method == "FieldMDP" && !HasLockAction(p))
+                {
+                    LocksEveryField = true;
+                }
+
                 if (method == "DocMDP" && CertificationLevel is null)
                 {
                     CertificationLevel = p is null ? 2 : ClampLevel(p.GetInt("P", 2));
@@ -187,9 +200,16 @@ public sealed class PdfSignature
             }
         }
 
-        if (Field?.Dictionary.GetDictionary("Lock") is { } lockDict)
+        if (Field?.Dictionary is { } field && field.Get("Lock") is { } written and not PdfNull)
         {
-            FieldLock = ReadLock(lockDict, true);
+            NoteHolders(field, "Lock");
+            var lockDict = written as PdfDictionary;
+            LocksEveryField |= !HasLockAction(lockDict);
+            PermissionUnreadable |= IsUnreadablePermission(lockDict);
+            if (lockDict is not null)
+            {
+                FieldLock = ReadLock(lockDict, true);
+            }
         }
 
         if (CertificationLevel is null && Document.Catalog.GetDictionary("Perms") is { } perms && perms.GetRaw("DocMDP") is PdfReference pr && Dictionary.Reference is { } mine
@@ -199,7 +219,40 @@ public sealed class PdfSignature
         }
     }
 
+    // A lock that does not say which fields it means: every field counts as locked. FieldLock stays what can be read.
+    internal bool LocksEveryField { get; private set; }
+
+    // A /P that is there and is no integer: which changes are permitted cannot be told.
+    internal bool PermissionUnreadable { get; private set; }
+
+    // The numbered objects that hold this signature's locks and permissions.
+    internal HashSet<int> LockHolders { get; } = [];
+
+    private void Note(PdfObject? raw)
+    {
+        if (raw is PdfReference r)
+        {
+            LockHolders.Add(r.Number);
+        }
+    }
+
+    // The dictionary that has the entry, and the object the entry is where it is one of its own.
+    private void NoteHolders(PdfDictionary holder, string key)
+    {
+        if (holder.GetRaw(key) is { } raw)
+        {
+            Note(holder.Reference);
+            Note(raw);
+        }
+    }
+
+    private static bool HasLockAction(PdfDictionary? d) => d?.GetName("Action") is "Include" or "Exclude" or "All";
+
+    internal static bool IsUnreadablePermission(PdfDictionary? d) => d?.Get("P") is not (null or PdfNull or PdfInteger);
+
     internal static int ClampLevel(long p) => p is >= 1 and <= 3 ? (int)p : 2;
+
+    private const int MaxLockNames = 100_000;
 
     internal static PdfSignatureLock? ReadLock(PdfDictionary d, bool withPermission)
     {
@@ -217,19 +270,26 @@ public sealed class PdfSignature
         }
 
         var names = new List<string>();
-        if (d.Get("Fields") is PdfArray f)
+        PdfObject? listed = d.Get("Fields");
+        bool unreadable = listed is not (null or PdfNull or PdfArray);
+        if (listed is PdfArray f)
         {
-            for (int i = 0; i < Math.Min(f.Count, 100_000); i++)
+            unreadable = f.Count > MaxLockNames;
+            for (int i = 0; i < Math.Min(f.Count, MaxLockNames); i++)
             {
                 if (f[i] is PdfString s)
                 {
                     names.Add(s.GetText());
                 }
+                else
+                {
+                    unreadable = true;
+                }
             }
         }
 
         int? perm = withPermission && d.Get("P") is PdfInteger pi ? ClampLevel(pi.Value) : null;
-        return new PdfSignatureLock(a, names, perm);
+        return new PdfSignatureLock(a, names, perm) { Unreadable = unreadable };
     }
 
     /// <summary>A short description for logs.</summary>

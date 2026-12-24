@@ -4,7 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
-## [1.28.3] - 2026-12-23
+## [1.28.3] - 2026-12-24
+
+### Security
+
+- A form field's value could still be changed after signing in some cases without making the signature invalid.
+
+### Changed
+
+- Signature verification can now report a file as not valid when something was changed after signing and an object the check relies on can only be read by repairing it, or a form field has an entry of the wrong type.
 
 ### Fixed
 

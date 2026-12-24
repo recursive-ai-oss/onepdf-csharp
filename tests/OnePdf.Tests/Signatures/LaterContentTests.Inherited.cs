@@ -14,7 +14,11 @@ public partial class LaterContentTests
     [Theory]
     [InlineData("/T (total)", "Accepted")]
     [InlineData("", "Accepted")] // a widget of the field itself
-    [InlineData("/T (total) /Ff 1 /V (1)", "Accepted")] // takes nothing
+    [InlineData("/T (total) /V ()", "Accepted")]
+    [InlineData("/T (total) /V (1)", "Unchecked")] // held a value when signed
+    [InlineData("/T (total) /Ff 1 /V (1)", "Refused")]
+    [InlineData("/T (total) /Ff 1 /V ()", "Refused")]
+    [InlineData("/T (total) /FT /Btn /Ff 65536 /V (1)", "Refused")]
     [InlineData("/T (total) /Ff 1", "Refused")]
     [InlineData("/Ff 1", "Refused")]
     [InlineData("/T (total) /FT /Btn /Ff 65536", "Refused")] // a push button
@@ -22,6 +26,81 @@ public partial class LaterContentTests
     [InlineData("/T (total) /FT /Sig", "Unchecked")]
     public void AFilledValueIsJudgedForTheFieldThatTakesIt(string child, string expected) =>
         Expect(Enum.Parse<Verdict>(expected), Update(SignedWithChild(Child(child)), (8, Parent("9 0 R", "/V (999)"))));
+
+    [Theory]
+    [InlineData("Tx", "", "/V (999)")] // set
+    [InlineData("Tx", "/V (5)", "/V (999)")] // changed
+    [InlineData("Tx", "/V (5)", "")] // removed
+    [InlineData("Tx", "", "/V ()")]
+    [InlineData("Tx", "", "/RV (999)")]
+    [InlineData("Ch", "", "/I [0]")]
+    public void AnyChangeOfAValueAboveAReadOnlyFieldIsRefused(string type, string before, string after)
+    {
+        byte[] file = SignedWithChild(Child("/T (total) /Ff 1 /V (1)"), type, before);
+        AssertRefusedFor(9, Update(file, (8, Parent("9 0 R", after, type))));
+    }
+
+    [Theory]
+    [InlineData("/T (part) /V (1)", "/T (total) /Ff 1")] // the field between has a value of its own
+    [InlineData("/T (part)", "/T (total) /Ff 1 /V (1)")]
+    [InlineData("/T (part) /Ff 1", "/T (total) /Ff 0 /V (1)")] // read-only if any of them says so
+    [InlineData("/T (part)", "/T (total) /Ff 1 /FT /Tx /V (1)")]
+    [InlineData("/T (part) /Ff 65536", "/T (total) /FT /Btn /Ff 0")] // a push button if either says so
+    public void EveryFieldOnTheWayDownIsJudged(string between, string child)
+    {
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 8 0 R")), (8, Parent("10 0 R")),
+            (10, $"<< {between} /Parent 8 0 R /Kids [9 0 R] >>"), (9, Child(child, parent: 10)));
+        AssertRefusedFor(9, Update(file, (8, Parent("10 0 R", "/V (999)"))));
+    }
+
+    // Only a signature may be set on a read-only field; a signature type above does not free another value.
+    [Theory]
+    [InlineData("/T (total) /FT /Tx /Ff 1")]
+    [InlineData("/T (total) /Ff 1")]
+    public void AValueThatIsNoSignatureIsRefusedUnderASignatureField(string child)
+    {
+        byte[] file = SignedWithChild(Child(child), "Sig");
+        AssertRefusedFor(9, Update(file, (8, Parent("9 0 R", "/V (999)", "Sig"))));
+    }
+
+    // A widget written inside /Kids, without an object number of its own.
+    [Theory]
+    [InlineData("", "Accepted")]
+    [InlineData("/V (1)", "Unchecked")]
+    [InlineData("/Ff 1", "Refused")]
+    [InlineData("/Ff 1 /V (1)", "Refused")]
+    public void AWidgetInsideTheListIsJudgedLikeAnyOther(string extra, string expected)
+    {
+        string kid = $"<< /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [10 100 100 120] /P 3 0 R /F 4 {extra} >>";
+        byte[] file = Signed(0, (5, Form("4 0 R 8 0 R")), (8, Parent(kid)));
+        Expect(Enum.Parse<Verdict>(expected), Update(file, (8, Parent(kid, "/V (999)"))));
+    }
+
+    // A widget is below the field that lists it, also where it does not name that field as its /Parent.
+    [Theory]
+    [InlineData("/V (1)", "Unchecked")]
+    [InlineData("/Ff 1", "Refused")]
+    public void AListedWidgetWithoutAParentEntryIsJudged(string extra, string expected)
+    {
+        string kid = $"<< /Type /Annot /Subtype /Widget /Rect [10 100 100 120] /P 3 0 R /F 4 {extra} >>";
+        byte[] file = Signed(0, (5, Form("4 0 R 8 0 R")), (8, Parent("10 0 R")), (10, $"<< /Parent 8 0 R /Kids [{kid}] >>"));
+        Expect(Enum.Parse<Verdict>(expected), Update(file, (8, Parent("10 0 R", "/V (999)"))));
+    }
+
+    // Its own selected entries are part of what a widget written inside a list showed when signed.
+    [Fact]
+    public void AWidgetInsideAPageListThatShowedASelectionIsNotEmpty()
+    {
+        string widget = "<< /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [10 100 100 120] /P 3 0 R /F 4 /I [0] >>";
+        byte[] file = Signed(0, (3, Page("4 0 R " + widget)), (5, Form("4 0 R 8 0 R")), (8, Parent(string.Empty)));
+        Expect(Verdict.Unchecked, Update(file, (8, Parent(string.Empty, "/V (999)"))));
+    }
+
+    private static void AssertRefusedFor(int number, byte[] file)
+    {
+        Expect(Verdict.Refused, file);
+        Assert.Contains(SignedPdf.VerifyOne(file, Pki.Trusting()).Changes, c => c.ObjectNumber == number && !c.Allowed && !c.IsUncheckedVisibleContent);
+    }
 
     [Theory]
     [InlineData("/Include /Fields [(order.total)]", "Refused")]

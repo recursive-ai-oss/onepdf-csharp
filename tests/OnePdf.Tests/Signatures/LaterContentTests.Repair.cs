@@ -1,0 +1,150 @@
+namespace OnePdf.Tests.Signatures;
+
+/// <summary>
+/// Where something changed after signing, the objects the check relies on must be readable as written. An update that brings
+/// a new object into use relies on every signed object, because any of them could be what refers to it.
+/// </summary>
+public partial class LaterContentTests
+{
+    private static void ExpectUnknownOrNot(bool unknown, byte[] file)
+    {
+        foreach (bool option in new[] { false, true })
+        {
+            PdfSignatureVerification v = SignedPdf.VerifyOne(file, new PdfSignatureVerifyOptions { TrustAnchors = Pki.Trusting().TrustAnchors, AllowUncheckedVisibleContent = option });
+            Assert.True(v.IsValid != unknown, Dump(v));
+            Assert.True((v.Coverage == PdfSignatureCoverage.Unknown) == unknown, Dump(v));
+        }
+    }
+
+    // An object of the signed revision that nothing leads to, and an update that only adds an object.
+    [Theory]
+    [InlineData("<< /A [1 0 R (x\\) 90 0 R)] /B <41 42> /C%note\n-1.5 >>", false)]
+    [InlineData("<< /A 90%note\n0%note\nR >>", false)]
+    [InlineData("<< /A 090 00 R >>", false)]
+    [InlineData("<< /Q x /Parent 90 0 R >>", true)] // a word where nothing belongs
+    [InlineData("[90.0 0 R]", true)]
+    [InlineData("[+90 0 R]", true)]
+    [InlineData("[90 -0 R]", true)]
+    [InlineData("[90 65536 R]", true)]
+    [InlineData("[4294967386 0 R]", true)]
+    [InlineData("[000000000000000000000000000000090 0 R]", true)]
+    [InlineData("[90\v0 R]", true)]
+    [InlineData("<< /A 1 >> /B 90 0 R", true)]
+    [InlineData("<< /A 1 >> >>", true)]
+    [InlineData("<< /A [1 >>", true)]
+    [InlineData("<< /A { /B 1 } >>", true)]
+    [InlineData("<< /A >> >>", true)]
+    [InlineData("<< /A 1 2 >>", true)]
+    [InlineData("<< /A /B#0 >>", true)]
+    [InlineData("<< /A /B#00 >>", true)]
+    [InlineData("<< /A (open >>", true)]
+    [InlineData("<< /A <4G> >>", true)]
+    [InlineData("<< /A null /A 2 >>", true)]
+    [InlineData("<< /A 1 /B 2 /A  1 >>", false)] // a key twice, written the same both times
+    [InlineData("<< /A << /B [1 0 R] >> /A << /B [1 0 R] >> >>", false)]
+    [InlineData("<< /A [1 2] /A [12] >>", true)]
+    [InlineData("<< /A 1 /A 1.0 >>", true)]
+    [InlineData("<< /A 1 /#41 1 >>", true)]
+    [InlineData("<< /A Null >>", true)]
+    [InlineData("<< /A 1 %\f/B 90 0 R\n>>", true)]
+    [InlineData("<< /A 1 >>\nendobj\n91 0 obj\n<< >>", false)] // two sound objects, the second one unlisted
+    [InlineData("<< /A 1 >>\n91 0 obj\n<< >>", true)] // no endobj between them
+    [InlineData("91 0 R", true)]
+    [InlineData("", true)]
+    [InlineData("<< /Length 3 >>\nstream\nabc\nendstream", false)]
+    [InlineData("<< /Length 1 >>\nstream\nabc\nendstream", true)]
+    [InlineData("<< /Length 3 >>\nstream\nabc\nendstream\n90 0 R", true)]
+    public void ASignedObjectThatNeedsRepair(string body, bool unknown)
+    {
+        byte[] file = Signed(0, (20, body));
+        ExpectUnknownOrNot(unknown, Update(file, (90, "<< >>")));
+    }
+
+    // With no new object, only what the comparison reads for the change counts.
+    [Fact]
+    public void AnObjectNoJudgementReadsDoesNotCountForAFill()
+    {
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 8 0 R")), (8, Parent("9 0 R")), (9, Child()), (20, "<< /Q x >>"));
+        ExpectUnknownOrNot(false, Update(file, (8, Parent("9 0 R", "/V (999)"))));
+    }
+
+    [Theory]
+    [InlineData("parent")]
+    [InlineData("kid")]
+    [InlineData("held")]
+    [InlineData("update")]
+    public void TheFieldsOfAChangedValueAreReadAsWritten(string broken)
+    {
+        string parent = Parent("9 0 R", "/Ff 30 0 R") + (broken == "parent" ? " ]" : string.Empty);
+        string kid = Child() + (broken == "kid" ? " ]" : string.Empty);
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 8 0 R")), (8, parent), (9, kid),
+            (30, broken == "held" ? "0 x" : "0"));
+        string filled = Parent("9 0 R", "/Ff 30 0 R /V (999)") + (broken == "update" ? " ]" : string.Empty);
+        ExpectUnknownOrNot(true, Update(file, (8, filled)));
+    }
+
+    // The update writes the value in place of the reference, so only the signed revision still names what held it.
+    [Theory]
+    [InlineData("() (1)")]
+    [InlineData("{ null")]
+    [InlineData("null x")]
+    public void WhatHeldAValueWhenSignedIsReadAsWritten(string held)
+    {
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 9 0 R")), (9, Text("total", "/V 30 0 R")), (30, held));
+        ExpectUnknownOrNot(true, Update(file, (9, Text("total", "/V (999)"))));
+    }
+
+    // An entry of the form that counts for every field is judged by every field and what it draws, changed or not.
+    [Theory]
+    [InlineData(3, false)]
+    [InlineData(1, true)]
+    public void AChangeOfTheFormsResourcesReliesOnEveryField(int length, bool unknown)
+    {
+        string appearance = $"<< /Type /XObject /Subtype /Form /BBox [0 0 90 20] /Length {length} >>\nstream\nq Q\nendstream";
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R")), (5, Form("4 0 R 9 0 R")),
+            (9, Text("total", "/V (100) /AP << /N 10 0 R >>")), (10, appearance));
+        string grown = Form("4 0 R 9 0 R").Replace("/DR << ", "/DR << /Pattern << >> ", StringComparison.Ordinal);
+        ExpectUnknownOrNot(unknown, Update(file, (5, grown)));
+    }
+
+    // Once a value changed, every field must have entries of their types, whatever its name.
+    [Theory]
+    [InlineData("/T /other", true)]
+    [InlineData("/T (other) /FT (Tx)", true)]
+    [InlineData("/T (other) /Ff 4096.0", true)]
+    [InlineData("/T (other) /MaxLen (3)", true)]
+    [InlineData("/T (other) /Q /Left", true)]
+    [InlineData("/T (other) /Kids 5", true)]
+    [InlineData("/T (other) /Kids [5]", true)]
+    [InlineData("/T (other) /Parent 5", true)]
+    [InlineData("/T (other) /AP 5", true)]
+    [InlineData("/T (other) /DA /Helv", true)]
+    [InlineData("/T (other) /Ff 4096", false)]
+    [InlineData("/T null /Q 90 0 R", false)] // null and a missing object are no entry
+    public void EveryFieldMustHaveEntriesOfTheirTypes(string entries, bool unknown)
+    {
+        byte[] file = Signed(0, (3, Page("4 0 R 9 0 R 10 0 R")), (5, Form("4 0 R 9 0 R 10 0 R")), (9, Text("total", string.Empty)),
+            (10, $"<< /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /P 3 0 R {(entries.Contains("/FT", StringComparison.Ordinal) ? string.Empty : "/FT /Tx ")}{entries} >>"));
+        ExpectUnknownOrNot(false, file);
+        byte[] filled = Update(file, (9, Text("total", "/V (999)")));
+        if (unknown)
+        {
+            ExpectUnknownWithTheOption(filled);
+        }
+        else
+        {
+            ExpectUnknownOrNot(false, filled);
+        }
+    }
+
+    // Never valid; a finding that says more may stand beside it, so the coverage is unknown where the option accepts that one.
+    private static void ExpectUnknownWithTheOption(byte[] file)
+    {
+        Assert.False(SignedPdf.VerifyOne(file, Pki.Trusting()).IsValid);
+        PdfSignatureVerification v = SignedPdf.VerifyOne(file, new PdfSignatureVerifyOptions { TrustAnchors = Pki.Trusting().TrustAnchors, AllowUncheckedVisibleContent = true });
+        Assert.True(!v.IsValid && v.Coverage == PdfSignatureCoverage.Unknown, Dump(v));
+    }
+
+    [Fact]
+    public void ASignatureWithNothingAfterItIsNotAffected() => ExpectUnknownOrNot(false, Signed(0, (20, "<< /Q x >>")));
+}

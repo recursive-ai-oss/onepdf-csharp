@@ -83,6 +83,6 @@ public partial class LaterContentTests
         byte[] file = what == "annotation"
             ? SignedFieldWithAppearance(OwnFont, more: [(3, Page("4 0 R 8 0 R 16 0 R")), (16, Stream(string.Empty, " /Subtype /Widget" + parent + " /Rect [10 130 100 150]"))])
             : SignedFieldWithAppearance(OwnFont, more: [(8, Widget("/Parent 16 0 R", type: "Sig")), (16, Stream(string.Empty, parent))]);
-        Expect(Verdict.Unchecked, Update(file, (5, ResourceForm(AnotherName))));
+        ExpectUnknownWithTheOption(Update(file, (5, ResourceForm(AnotherName))));
     }
 }

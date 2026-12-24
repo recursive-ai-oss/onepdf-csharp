@@ -192,7 +192,11 @@ public enum PdfLockAction
 /// <param name="Action">How <paramref name="Fields"/> selects.</param>
 /// <param name="Fields">Fully qualified field names; empty for <see cref="PdfLockAction.All"/>.</param>
 /// <param name="Permission">The <c>/P</c> access-permission level (1 to 3) given with a lock dictionary, if any.</param>
-public sealed record PdfSignatureLock(PdfLockAction Action, IReadOnlyList<string> Fields, int? Permission);
+public sealed record PdfSignatureLock(PdfLockAction Action, IReadOnlyList<string> Fields, int? Permission)
+{
+    // Some of /Fields could not be read, so which fields are meant is not known: every field counts as locked.
+    internal bool Unreadable { get; init; }
+}
 
 /// <summary>One object that differs between the signed revision and the newest one.</summary>
 /// <param name="ObjectNumber">The object number.</param>

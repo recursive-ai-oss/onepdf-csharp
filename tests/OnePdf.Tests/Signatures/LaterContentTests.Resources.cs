@@ -49,7 +49,10 @@ public partial class LaterContentTests
     [InlineData("/AP << /N << /Yes 9 0 R >> >> /AS /Off", "", "Btn", "10 100 100 120", true)]
     public void AddedResourceDependsOnTheSignedFields(string entries, string form, string type, string rect, bool accepted)
     {
-        byte[] file = SignedWithField(Widget(entries, rect, type), extra: form);
+        // A case that sets /F has it in place of the usual one: a key written twice could not be read without repair.
+        string widget = Widget(entries, rect, type);
+        widget = entries.StartsWith("/F ", StringComparison.Ordinal) ? widget.Replace(" /F 4", string.Empty, StringComparison.Ordinal) : widget;
+        byte[] file = SignedWithField(widget, extra: form);
         Expect(accepted ? Verdict.Accepted : Verdict.Unchecked, Update(file, (5, ResourceForm(AnotherName, form))));
     }
 

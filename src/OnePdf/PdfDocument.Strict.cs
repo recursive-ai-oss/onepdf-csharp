@@ -1,0 +1,114 @@
+using OnePdf.Internal;
+
+namespace OnePdf;
+
+public sealed partial class PdfDocument
+{
+    /// <summary>What has been checked already, so that nothing is read twice however many numbers lead to it.</summary>
+    internal sealed class StrictMemo
+    {
+        public Dictionary<(long At, int Number), RepairKinds> Direct { get; } = [];
+
+        public Dictionary<(int View, int Stream), (RepairKinds Found, int[] Offsets)> Streams { get; } = [];
+
+        public Dictionary<(int View, int Stream, int Offset), RepairKinds> Members { get; } = [];
+    }
+
+    /// <summary>Whether a view's cross-reference data has an object in use under this number.</summary>
+    internal bool IsInUse(int number, int view) => LookupEntry(view, number) is { Type: not 0 };
+
+    /// <summary>
+    /// Checks strictly how the object a view holds under this number is written. Opening and reading documents never comes
+    /// here. The bytes read are charged to the <see cref="WorkMeter"/> in place.
+    /// </summary>
+    internal RepairKinds CheckWriting(int number, int view, StrictMemo memo)
+    {
+        if (LookupEntry(view, number) is not { Type: not 0 } entry)
+        {
+            return RepairKinds.None;
+        }
+
+        if (entry.Type == 1)
+        {
+            return CheckDirect(number, view, entry.A, memo);
+        }
+
+        int streamNumber = (int)Math.Min(entry.A, int.MaxValue);
+        if (LookupEntry(view, streamNumber) is not { Type: 1 } container)
+        {
+            return RepairKinds.NotAsListed;
+        }
+
+        var data = (ObjStmData)Cache.GetOrLoad(ObjectKeys.ObjStm(view, streamNumber), (this, streamNumber, view), static s => s.Item1.LoadObjectStream(s.streamNumber, s.view), keepLarge: true);
+        if (!memo.Streams.TryGetValue((view, streamNumber), out var stream))
+        {
+            RepairKinds found = CheckDirect(streamNumber, view, container.A, memo);
+            using (var source = new MemorySource(data.Data))
+            using (var lexer = new Lexer(source, 0))
+            {
+                var header = new StrictSyntax(lexer, data.First, Limits.MaxNestingDepth);
+                header.Header(ResolveChain(streamNumber, view) is PdfStream objects ? objects.Dictionary.GetInt("N", -1) : -1);
+                found |= header.Found;
+                WorkMeter.Charge(header.Position);
+            }
+
+            if (ResolveChain(streamNumber, view) is not PdfStream s || s.Dictionary.GetInt("First", -1) != data.First)
+            {
+                found |= RepairKinds.NotAsListed;
+            }
+
+            int[] offsets = [.. data.Offsets];
+            Array.Sort(offsets);
+            WorkMeter.Charge(sizeof(int) * (long)offsets.Length);
+            memo.Streams[(view, streamNumber)] = stream = (found, offsets);
+        }
+
+        int index = entry.B;
+        if ((uint)index >= (uint)data.Numbers.Length || data.Numbers[index] != number || (long)data.First + data.Offsets[index] >= data.Data.Length)
+        {
+            return stream.Found | RepairKinds.NotAsListed;
+        }
+
+        if (!memo.Members.TryGetValue((view, streamNumber, data.Offsets[index]), out RepairKinds member))
+        {
+            // A member ends where the next one in the stream starts.
+            int after = Array.BinarySearch(stream.Offsets, data.Offsets[index]);
+            while (after < stream.Offsets.Length && stream.Offsets[after] == data.Offsets[index])
+            {
+                after++;
+            }
+
+            long at = (long)data.First + data.Offsets[index];
+            long to = after < stream.Offsets.Length ? (long)data.First + stream.Offsets[after] : data.Data.Length;
+            using var source = new MemorySource(data.Data);
+            using var lexer = new Lexer(source, at);
+            var strict = new StrictSyntax(lexer, to, Limits.MaxNestingDepth);
+            strict.Member(at);
+            WorkMeter.Charge(strict.Position - at);
+            memo.Members[(view, streamNumber, data.Offsets[index])] = member = strict.Found;
+        }
+
+        return stream.Found | member;
+    }
+
+    private RepairKinds CheckDirect(int number, int view, long offset, StrictMemo memo)
+    {
+        long at = offset + _bias;
+        if (at < 0 || at >= _source.Length)
+        {
+            return RepairKinds.NotAsListed;
+        }
+
+        if (!memo.Direct.TryGetValue((at, number), out RepairKinds found))
+        {
+            _source.EnsureUnchanged();
+            using var lexer = new Lexer(_source, at);
+            var strict = new StrictSyntax(lexer, _source.Length, Limits.MaxNestingDepth);
+            strict.IndirectObject(at, number, length => ResolveChain(length, view) is PdfInteger i ? i.Value : -1);
+            WorkMeter.Charge(strict.Position - at); // Stream data that was skipped counts too: the scan is bounded by it.
+            memo.Direct[(at, number)] = found = strict.Found;
+        }
+
+        return found;
+    }
+}

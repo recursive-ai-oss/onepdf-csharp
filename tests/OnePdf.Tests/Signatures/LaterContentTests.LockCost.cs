@@ -23,7 +23,7 @@ public partial class LaterContentTests
     [Fact]
     public void ManyLockedNamesAndManyFields()
     {
-        const int fields = 8_000, names = 200_000, first = 100;
+        const int fields = 8_000, names = 100_000, first = 100; // as many names as a lock is read to
         string list = string.Join(' ', Enumerable.Range(first, fields).Select(static n => $"{n} 0 R"));
         (int, string)[] objects =
         [

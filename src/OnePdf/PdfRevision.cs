@@ -44,6 +44,8 @@ public sealed class PdfRevision
 
     internal bool Changes(int objectNumber) => _section.Entries.ContainsKey(objectNumber);
 
+    internal int View => _view;
+
     /// <summary>The catalog as of this revision, or null if it does not resolve to a dictionary.</summary>
     public PdfDictionary? Catalog => Resolve(_section.Trailer.GetRaw("Root") ?? _doc.Trailer.GetRaw("Root")) as PdfDictionary;
 
@@ -60,11 +62,15 @@ public sealed class PdfRevision
     /// <summary>The object as written: one that is only a reference to another is not followed.</summary>
     internal PdfObject GetUnresolved(int objectNumber) => _doc.ResolveObject(objectNumber, _view);
 
+    // While set, the numbers of the objects followed here are noted in it.
+    internal HashSet<int>? Reads { get; set; }
+
     /// <summary>Follows a reference as of this revision.</summary>
     public PdfObject? Resolve(PdfObject? obj)
     {
         if (obj is PdfReference r)
         {
+            Reads?.Add(r.Number);
             obj = _doc.ResolveReference(r, _view);
         }
 
