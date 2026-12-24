@@ -4,7 +4,7 @@ internal sealed partial class LaterContent
 {
     /// <summary>
     /// The fields and widgets that hold a <c>/V</c> of their own in the newest revision and held none in the signed one, and
-    /// the signature fields and widgets without a name that the signed revision does not have. Each with the number of its
+    /// the fields and widgets without a name that the signed revision does not have. Each with the number of its
     /// object, or of the nearest one above that has a number, else -1.
     /// </summary>
     public IEnumerable<(PdfDictionary Field, int Number)> NewForLocks()
@@ -22,7 +22,7 @@ internal sealed partial class LaterContent
         foreach (PdfDictionary d in signed.Reached)
         {
             _ct.ThrowIfCancellationRequested();
-            if (d.Reference is { } held && IsNamelessSignature(_signed, d))
+            if (d.Reference is { } held && IsNameless(_signed, d))
             {
                 nameless.Add(held.Number);
             }
@@ -46,7 +46,7 @@ internal sealed partial class LaterContent
             WorkMeter.Charge(16);
             bool valued = Get(_current, d, "V") is not (null or PdfNull)
                 && !(d.Reference is { } r ? numbers.Contains(r.Number) : names.Contains(TitleIn(_current, d)));
-            if (!valued && !(IsNamelessSignature(_current, d) && !(d.Reference is { } n && nameless.Contains(n.Number))))
+            if (!valued && !(IsNameless(_current, d) && !(d.Reference is { } n && nameless.Contains(n.Number))))
             {
                 continue;
             }
@@ -61,8 +61,8 @@ internal sealed partial class LaterContent
         }
     }
 
-    // A signature field or widget with no /T here or above: no name a lock could leave out.
-    private static bool IsNamelessSignature(PdfRevision rev, PdfDictionary d)
+    // A field or widget with no /T here or above: no name a lock could leave out.
+    private static bool IsNameless(PdfRevision rev, PdfDictionary d)
     {
         PdfDictionary? at = d;
         for (int i = 0; at is not null && i < MaxNameChain; i++)
@@ -76,7 +76,7 @@ internal sealed partial class LaterContent
             at = Get(rev, at, "Parent") as PdfDictionary;
         }
 
-        return Inherited(rev, d, "FT") is { } type && rev.Resolve(type) is PdfName { Value: "Sig" };
+        return true;
     }
 
     // The dictionary's own /T as written, or nothing. One that is very long is told by its length.

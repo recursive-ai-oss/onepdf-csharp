@@ -122,6 +122,30 @@ public partial class LaterContentTests
     }
 
     [Theory]
+    [InlineData("New")]
+    [InlineData(null)] // without a /T
+    public void ANewFieldMayNotShareItsSignatureWithAnExistingField(string? name)
+    {
+        (int Number, string Body)[] objects = [(3, Page("4 0 R 9 0 R 20 0 R")), (5, Form("4 0 R 9 0 R 20 0 R")), (9, Named("total")),
+            (20, SignatureWidget("Empty", string.Empty))];
+        var options = new SignedPdf.Options
+        {
+            ExtraSigEntries = Transform("FieldMDP", "<< /Action /Exclude /Fields [(Empty)] >>"),
+            ExtraObjects = objects.ToDictionary(static o => o.Number, static o => o.Body),
+        };
+        byte[] signed = SignedPdf.SignWith(SignedPdf.BaseFile(options, out _), Pki.RsaSigner, new CmsSpec { Cades = false });
+        string added = SignatureWidget("New", "/V 41 0 R");
+        if (name is null)
+        {
+            added = added.Replace("/T (New)", string.Empty, StringComparison.Ordinal);
+        }
+
+        byte[] file = Update(signed, (3, Page("4 0 R 9 0 R 20 0 R 40 0 R")), (5, Form("4 0 R 9 0 R 20 0 R 40 0 R")),
+            (20, SignatureWidget("Empty", "/V 41 0 R")), (40, added), (41, SignatureObject(false)));
+        Expect(Verdict.Refused, Complete(file, stamp: false));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ASignatureWhoseBytesDoNotMatchDoesNotCount(bool stamp)
@@ -152,6 +176,8 @@ public partial class LaterContentTests
     [InlineData(LockExclude, "<< /Type /Annot /Subtype /Widget /FT /Sig /Rect [0 0 0 0] /P 3 0 R /F 2 >>", true)]
     [InlineData(LockAll, "<< /Type /Annot /Subtype /Widget /FT /Sig /Rect [0 0 0 0] /P 3 0 R /F 2 /V 6 0 R >>", true)] // an older one
     [InlineData(LockExclude, "<< /Type /Annot /Subtype /Widget /FT /Sig /Rect [0 0 0 0] /P 3 0 R /F 2 /V 6 0 R >>", true)]
+    [InlineData(LockAll, "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 0 0] /P 3 0 R /F 2 >>", true)] // no name, no value
+    [InlineData(LockExclude, "<< /FT /Btn >>", true)]
     public void ALockedFieldIsNotGivenAValueByANewOne(string parameters, string field, bool refused)
     {
         byte[] file = WithField(Locked(parameters), field);

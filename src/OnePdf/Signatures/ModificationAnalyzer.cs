@@ -371,7 +371,7 @@ internal static class ModificationAnalyzer
             if (ctx.MayNotHoldValue(field))
             {
                 int at = number >= 0 ? number : revs[^1].Trailer.GetRaw("Root") is PdfReference root ? root.Number : -1;
-                Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, "a locked field was given a value, or a signature field without a name was added");
+                Refuse(changes, index, at, PdfChangeCategory.FormFieldValue, "a locked field was given a value, or a field without a name was added");
             }
         }
 
@@ -1005,7 +1005,7 @@ internal static class ModificationAnalyzer
         private int _fieldChecks;
         private readonly Dictionary<int, bool> _newSigned = [];
         private HashSet<int>? _listedFields;
-        private readonly Dictionary<int, int> _claimedSignatures = [];
+        private readonly Dictionary<int, int> _holders = [];
         private readonly HashSet<string>[] _lockFields;
         private long _listBudget;
 
@@ -1681,13 +1681,22 @@ internal static class ModificationAnalyzer
                     && s.Dictionary.SourceOffset >= _revs[k - 1].EndOffset && !_doc.IsInUse(value.Number, _revs[k - 1].View)
                     && _revs[k].GetObject(number) is PdfDictionary then && SameReference(then.GetRaw("V"), value)
                     && (_revs[k - 1].GetObject(number) is not PdfDictionary prior || prior.GetRaw("V") is null or PdfNull)
-                    && Matches(s, value.Number, k)
-                    && (_claimedSignatures.TryAdd(value.Number, number) || _claimedSignatures[value.Number] == number);
+                    && _holders.GetValueOrDefault(value.Number) == 1 // no other field, new or old, may hold it
+                    && ChargeBytes(_revs[k].EndOffset) && Matches(s, value.Number, k);
             }
 
             return false;
         }
 
+        // Matching a signature reads all it covers: that counts as work, so many new fields in a large file reach the limit.
+        private static bool ChargeBytes(long length)
+        {
+            WorkMeter.Charge(length);
+            return true;
+        }
+
+        // Whether the field is an entry of the form's /Fields. The first call also counts, for every numbered signature
+        // dictionary, the fields of the tree that hold it.
         private bool IsListedField(int number)
         {
             if (_listedFields is null)
@@ -1696,18 +1705,54 @@ internal static class ModificationAnalyzer
                 if (_newest.Catalog is { } catalog && _newest.Resolve(catalog.GetRaw("AcroForm")) is PdfDictionary form
                     && _newest.Resolve(form.GetRaw("Fields")) is PdfArray fields)
                 {
-                    for (int i = 0; i < Math.Min(fields.Count, MaxCompareNodes); i++)
-                    {
-                        WorkMeter.Charge(4);
-                        if (fields.GetRaw(i) is PdfReference r)
-                        {
-                            _listedFields.Add(r.Number);
-                        }
-                    }
+                    CountHolders(fields);
                 }
             }
 
             return _listedFields.Contains(number);
+        }
+
+        private void CountHolders(PdfArray fields)
+        {
+            var seen = new HashSet<object>();
+            var lists = new Stack<(PdfArray List, bool Top)>();
+            lists.Push((fields, true));
+            int left = MaxCompareNodes;
+            while (lists.Count > 0)
+            {
+                _ct.ThrowIfCancellationRequested();
+                (PdfArray list, bool top) = lists.Pop();
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (--left < 0)
+                    {
+                        _holders.Clear(); // not all were seen: no signature counts as held once
+                        return;
+                    }
+
+                    WorkMeter.Charge(16);
+                    PdfObject raw = list.GetRaw(i);
+                    if (top && raw is PdfReference listed)
+                    {
+                        _listedFields!.Add(listed.Number);
+                    }
+
+                    if (_newest.Resolve(raw) is not PdfDictionary field || !seen.Add(field.Reference is { } r ? r.Number : field))
+                    {
+                        continue;
+                    }
+
+                    if (_newest.Resolve(field.GetRaw("V")) is PdfDictionary { Reference: { } held })
+                    {
+                        _holders[held.Number] = _holders.GetValueOrDefault(held.Number) + 1;
+                    }
+
+                    if (_newest.Resolve(field.GetRaw("Kids")) is PdfArray kids)
+                    {
+                        lists.Push((kids, false));
+                    }
+                }
+            }
         }
 
         /// <summary>The locks in force.</summary>
