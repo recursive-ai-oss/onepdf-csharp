@@ -32,7 +32,8 @@ public sealed partial class PdfDocument
         IPdfSource source = _source.TryGetMemory(out ReadOnlyMemory<byte> memory)
             ? new MemorySource(memory[..(int)Math.Min(length, memory.Length)])
             : new PrefixSource(_source, Math.Min(length, _source.Length));
-        return Create(source, _options with { AllowEditing = false, Strict = false });
+        // The limits in force, not those a shorter file would get: what a signature covers is read as the whole file is.
+        return Create(source, _options with { AllowEditing = false, Strict = false, Limits = Limits });
     }
 
     private StrongBox<string?>? _leftoverVersion;

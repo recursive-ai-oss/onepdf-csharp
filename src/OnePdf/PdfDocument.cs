@@ -25,7 +25,7 @@ public sealed partial class PdfDocument : IDisposable
     {
         _source = source;
         _options = options;
-        Limits = options.Limits;
+        Limits = options.Limits.ForFileLength(source.Length);
         _diag = new DiagnosticBag(options.Strict);
         Cache = new ObjectCache(Math.Max(0, options.ObjectCacheBytes));
         if (Limits.MaxValues < long.MaxValue)
