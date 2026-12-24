@@ -241,7 +241,7 @@ public class SigningTests
         using (PdfDocument doc = Editable(one))
         {
             doc.Form!.SetValue("Name", "changed");
-            lockedEdit = SignToBytes(doc, Credential(TestPki.Shared.EcSigner));
+            lockedEdit = SignToBytes(doc, Credential(TestPki.Shared.EcSigner), new PdfSigningOptions { AllowBreakingCertification = true });
         }
 
         using PdfDocument after = PdfDocument.Open(lockedEdit);

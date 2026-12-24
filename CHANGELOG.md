@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- A program that saves changes a certification or a field lock forbids into a signed document now gets `PdfSigningException` (`CertificationForbidsChanges`) and nothing is written: `SaveIncremental`, `Sign`, `AddSignaturePlaceholder` and `AddDocumentTimestamp`. Before, `SaveIncremental` wrote them and the signature became invalid. Set `AllowBreakingCertification` in the save, signing or time-stamp options to write them anyway.
 - The signature check does a bounded amount of work on every file. Where it cannot follow something to the end, the result is unknown.
 
 ### Fixed

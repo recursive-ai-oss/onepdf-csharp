@@ -40,7 +40,7 @@ public class MarkupAnnotationTests
         using var ms = new MemoryStream();
         if (incremental)
         {
-            doc.SaveIncremental(ms);
+            doc.SaveIncremental(ms, new PdfSaveOptions { AllowBreakingCertification = true });
         }
         else
         {

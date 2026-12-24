@@ -389,7 +389,9 @@ public sealed class PdfSigningOptions
     /// Allows adding this signature to a document that a certification signature locked with
     /// <see cref="PdfCertificationLevel.NoChanges"/> (DocMDP <c>/P 1</c>, ISO 32000-2 12.8.2.2). By default that is refused with
     /// <see cref="PdfSigningError.CertificationForbidsChanges"/>, because any viewer will report the certification as broken.
-    /// Default false. Has no effect at levels 2 and 3, which permit signing.
+    /// The same holds for the field lock of an earlier signature that allows no changes (<c>/P 1</c>), for signing into a field a
+    /// lock covers, and for changes made before signing that a lock forbids
+    /// (see <see cref="PdfSaveOptions.AllowBreakingCertification"/>). Default false. Levels 2 and 3 permit signing.
     /// </summary>
     public bool AllowBreakingCertification { get; init; }
 }
@@ -397,6 +399,13 @@ public sealed class PdfSigningOptions
 /// <summary>Settings for <see cref="PdfDocument.AddDocumentTimestamp(Stream, PdfTimestampCallback, PdfTimestampOptions?, CancellationToken)"/>.</summary>
 public sealed class PdfTimestampOptions
 {
+    /// <summary>
+    /// Adds the time-stamp although <see cref="PdfDocument.VerifySignatures"/> would then say that a certification or a field lock of a
+    /// signature in the file forbids it, or what was changed before it. By default that throws <see cref="PdfSigningException"/> with
+    /// <see cref="PdfSigningError.CertificationForbidsChanges"/> and nothing is written. Default false.
+    /// </summary>
+    public bool AllowBreakingCertification { get; init; }
+
     /// <summary>The name of the new (invisible) signature field. Null picks the first free <c>Timestamp1</c>, <c>Timestamp2</c>, ...</summary>
     public string? FieldName { get; init; }
 
@@ -451,7 +460,7 @@ public enum PdfSigningError
     /// <summary>The document has no page to put a new signature field on. An invisible signature is still a widget annotation on a page, so a document with no pages is refused.</summary>
     NoPage,
 
-    /// <summary>The document is certified with <see cref="PdfCertificationLevel.NoChanges"/>, which forbids adding a signature; see <see cref="PdfSigningOptions.AllowBreakingCertification"/>.</summary>
+    /// <summary>A certification (<see cref="PdfCertificationLevel.NoChanges"/>) or a field lock of a signature in the file forbids the signature or the update; see <see cref="PdfSigningOptions.AllowBreakingCertification"/>.</summary>
     CertificationForbidsChanges,
 }
 

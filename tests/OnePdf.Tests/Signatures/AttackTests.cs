@@ -543,7 +543,7 @@ public class AttackTests
         using var editable = PdfDocument.Open(file, new PdfOpenOptions { AllowEditing = true });
         editable.Form!.FindField("Name")!.SetValue("Pay 9999");
         using var ms = new MemoryStream();
-        editable.SaveIncremental(ms);
+        editable.SaveIncremental(ms, new PdfSaveOptions { AllowBreakingCertification = true });
         PdfSignatureVerification v = Check(ms.ToArray());
         AssertRejected(v);
         Assert.Contains(v.Changes, static c => c.Category == PdfChangeCategory.FormFieldValue && !c.Allowed);

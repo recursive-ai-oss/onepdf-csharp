@@ -342,6 +342,14 @@ appends to `/Annots` and `/Fields`, `/SigFlags`) made by an update that holds a 
 certification stays valid. Only those changes: a form value, a non-signature field or an annotation in the same update is still flagged,
 and a regular signature added at P=1 (with `AllowBreakingCertification`) is flagged.
 
+**What is refused on a certified or locked document.** `SaveIncremental`, `Sign`, `AddSignaturePlaceholder` and
+`AddDocumentTimestamp` run the signature check on the update before writing it. With a certification, or a field lock with `/P`,
+they refuse what the check would then call forbidden. With a lock without `/P` they refuse only what touches a locked field; other
+changes are written, also those the check refuses on any signed file, such as new page content. What the check only can't confirm
+is not refused. Nothing is written when a call is refused. Each of the three options classes has `AllowBreakingCertification` to
+write anyway. Signing that is refused after the update was built leaves the document used: open it again to retry. A full `Save`
+breaks every signature and is not checked.
+
 **Documents with no pages.** A new signature field is a widget annotation on a page, even an invisible one, so a document whose page
 tree is empty is refused with `PdfSigningError.NoPage` by `Sign`, `AddSignaturePlaceholder` and `AddDocumentTimestamp`. Signing an
 existing unsigned signature field (`FieldName`) does not need a page and still works. A `PageIndex` outside a document that has

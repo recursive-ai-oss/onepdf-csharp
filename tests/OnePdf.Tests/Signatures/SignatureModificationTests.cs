@@ -17,7 +17,8 @@ public class SignatureModificationTests
         using var doc = PdfDocument.Open(file, new PdfOpenOptions { AllowEditing = true });
         change(doc);
         using var ms = new MemoryStream();
-        doc.SaveIncremental(ms);
+        // These tests are about what the check says of such a file, so it is written whatever it forbids.
+        doc.SaveIncremental(ms, new PdfSaveOptions { AllowBreakingCertification = true });
         return ms.ToArray();
     }
 

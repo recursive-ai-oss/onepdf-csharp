@@ -67,24 +67,47 @@ public sealed partial class PdfDocument
     /// <see cref="Save(Stream, PdfSaveOptions?, CancellationToken)"/> for it.
     /// </remarks>
     /// <param name="output">A writable stream; it does not have to seek and is left open.</param>
-    /// <param name="options">Only <see cref="PdfSaveOptions.CompressStreams"/> applies; encryption must stay <see cref="PdfEncryptionAction.Keep"/>.</param>
+    /// <param name="options">Only <see cref="PdfSaveOptions.CompressStreams"/> and <see cref="PdfSaveOptions.AllowBreakingCertification"/> apply; encryption must stay <see cref="PdfEncryptionAction.Keep"/>.</param>
     /// <param name="cancellationToken">Checked between objects.</param>
     /// <exception cref="PdfFormatException">The file was rebuilt by scanning on open, or its page tree lists entries that are not pages (<see cref="LostPages"/>); a full save writes a corrected tree.</exception>
     /// <exception cref="ArgumentException">The options ask to change the encryption, or the stream is not writable.</exception>
+    /// <exception cref="PdfSigningException">A field lock or a certification of a signature in the file forbids the update
+    /// (<see cref="PdfSigningError.CertificationForbidsChanges"/>; see <see cref="PdfSaveOptions.AllowBreakingCertification"/>); nothing is written.</exception>
     /// <exception cref="PdfSourceChangedException">The source changed since the document was opened.</exception>
     public void SaveIncremental(Stream output, PdfSaveOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(output);
         ThrowIfDisposed();
-        if (_redacted)
-        {
-            throw new InvalidOperationException("The document has been redacted. An incremental save would keep the removed content in the file; use Save.");
-        }
-
         options ??= new PdfSaveOptions();
         if (!output.CanWrite)
         {
             throw new ArgumentException("The stream is not writable.", nameof(output));
+        }
+
+        EarlierSignatures earlier = ReadEarlierSignatures(cancellationToken);
+        if (!earlier.Protects || options.AllowBreakingCertification)
+        {
+            AppendUpdate(output, options, cancellationToken);
+            return;
+        }
+
+        if (_source.Length > int.MaxValue / 2)
+        {
+            throw new PdfLimitException("The file is too large to check the update in memory (more than 1 GiB).");
+        }
+
+        // The update is checked whole, so it is held back until it has passed.
+        var held = new MemoryStream();
+        AppendUpdate(held, options, cancellationToken);
+        RefuseForbiddenUpdate(earlier, held.GetBuffer().AsMemory(0, checked((int)held.Length)), cancellationToken);
+        held.WriteTo(output);
+    }
+
+    private void AppendUpdate(Stream output, PdfSaveOptions options, CancellationToken cancellationToken)
+    {
+        if (_redacted)
+        {
+            throw new InvalidOperationException("The document has been redacted. An incremental save would keep the removed content in the file; use Save.");
         }
 
         if (options.PdfUA is not null)

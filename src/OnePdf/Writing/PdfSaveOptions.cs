@@ -51,6 +51,15 @@ public sealed class PdfEncryptionOptions
 /// <summary>Options of <see cref="PdfDocument.Save(Stream, PdfSaveOptions?, CancellationToken)"/> and <see cref="PdfDocument.SaveIncremental(Stream, PdfSaveOptions?, CancellationToken)"/>.</summary>
 public sealed class PdfSaveOptions
 {
+    /// <summary>
+    /// Lets <see cref="PdfDocument.SaveIncremental(Stream, PdfSaveOptions?, CancellationToken)"/> write an update that a signature in
+    /// the file forbids: a change to a field its lock covers, a change the lock's permission level (<c>/P</c>) does not allow, or any
+    /// change under a certification at <see cref="PdfCertificationLevel.NoChanges"/>. By default that throws
+    /// <see cref="PdfSigningException"/> with <see cref="PdfSigningError.CertificationForbidsChanges"/> and nothing is written, because
+    /// viewers will report the signature as broken. Default false. A full save ignores it.
+    /// </summary>
+    public bool AllowBreakingCertification { get; init; }
+
     /// <summary>The cross-reference form. Default <see cref="PdfXrefFormat.Auto"/>. An incremental save always continues the form of the file's newest revision.</summary>
     public PdfXrefFormat XrefFormat { get; init; }
 
