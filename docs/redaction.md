@@ -55,6 +55,7 @@ These places are not cleaned, so text that was removed from a page can still be 
 | **Other widgets of a cleared field**, also on other pages: they keep their drawn value. | Add an area over every widget of the field. |
 | **Files listed by a page's `/AF`**, even with `RemoveEmbeddedFiles`, which removes only the document's `/AF` list. | `page.Dictionary.RemoveEntry("AF");` for each page, with `RemoveEmbeddedFiles = true`. |
 | **Scripts chained behind another action** (`/Next`) **or on a bookmark**, even with `RemoveJavaScript`. | `doc.Catalog.RemoveEntry("OpenAction");` for a chain behind the open action; `doc.Catalog.RemoveEntry("Outlines");` for bookmarks, which removes all of them. No tested way for chains elsewhere. |
+| **Document properties** (title, subject, author, keywords): they are only cleaned of the text you name. On the W-9, the subject repeats text of the page and stays. | `MetadataTerms = ["the text"]` in the options; every property that contains it is removed. |
 | **XMP values written with entities**: `MetadataTerms` compares the raw XML, so the term `Smith & Co` does not match `Smith &amp; Co`. | `doc.Catalog.RemoveEntry("Metadata");` |
 | **A page's `/PieceInfo` and `/Metadata`** (data stored by other programs, and the page's own metadata). | `page.Dictionary.RemoveEntry("PieceInfo"); page.Dictionary.RemoveEntry("Metadata");` for each page. |
 
