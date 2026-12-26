@@ -39,6 +39,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Signature verification: after a lock on all fields, or all but a list, a new signature or document time-stamp no longer costs the earlier signature its valid result.
 - Signature verification: a new field that a lock covers may not hold a value, also without a widget or a name, and no field without a name may be added under it, whatever the options.
 
+### Known issues
+
+- **Redaction can leave removed text in the saved file.** Affects 1.6.0 to 1.29.0. `Redact` and `ApplyRedactAnnotations` clean the page content, but not: the XFA copy of a form (the IRS Form W-9 has one); the original of tagged content in a form XObject, and its replacement text; tags of removed links, fields and file attachments, and tag titles; tooltips, choices and files of kept annotations; other widgets of a cleared field; files listed by a page's `/AF`; scripts chained behind an action or on a bookmark; XMP values written with entities; a page's `/PieceInfo` and `/Metadata`. For XFA, call `doc.Catalog.GetDictionary("AcroForm")?.RemoveEntry("XFA")` before saving. For tags, call `doc.RemoveTags()` (1.12.0 and later). The other ways around are in `docs/redaction.md`.
+- **A damaged file whose page tree is lost can open with no pages and no report of lost ones** (from 1.0.0). `ApplyRedactAnnotations` then does nothing without a warning; check `PageCount`.
+
 ## [1.28.3] - 2026-12-24
 
 ### Security

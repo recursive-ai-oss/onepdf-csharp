@@ -12,6 +12,11 @@ published benchmark. Untrusted files are read through safe, bounds-checked code 
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)](#install)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
+> **Redaction: known problem in 1.6.0 to 1.29.0.** Text removed by `Redact` can remain elsewhere in the saved file,
+> including the XFA copy of a form (the IRS Form W-9 has one), tags and other widgets of a field. For XFA, call
+> `doc.Catalog.GetDictionary("AcroForm")?.RemoveEntry("XFA")` before saving; for tags, `doc.RemoveTags()`.
+> Read [what stays and how to remove it](docs/redaction.md#what-stays-in-the-saved-file) before publishing a redacted file.
+
 ## Why OnePDF
 
 - **Reading is fast and light.** Against PdfPig 0.1.16 on the same files it opens a damaged file that needs repair 4×

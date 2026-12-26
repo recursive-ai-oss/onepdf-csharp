@@ -1,6 +1,8 @@
 # Redaction
 
-`PdfDocument.Redact` removes what is drawn inside given areas of a page: the glyphs, the vector paths, the image samples, the annotations and form values under them, and (on request) metadata that repeats the text. It rewrites the content; nothing is hidden under a box. After `Save`, extraction, a byte search of the decoded streams and other readers find nothing of the removed text.
+`PdfDocument.Redact` removes what is drawn inside given areas of a page: the glyphs, the vector paths, the image samples, the annotations and form values under them, and (on request) metadata that repeats the text. It rewrites the content; nothing is hidden under a box.
+
+> **Known problems in versions 1.6.0 to 1.29.0.** The removed text can still be in the saved file, outside the page content: in the XFA copy of a form, in tags, in other widgets of a field and in the places listed under [What stays in the saved file](#what-stays-in-the-saved-file). Read that list and search the saved file, not only its page text, before you publish it.
 
 ```csharp
 using PdfDocument doc = PdfDocument.Open("in.pdf", new PdfOpenOptions { AllowEditing = true });
@@ -38,6 +40,25 @@ Anything the rewrite cannot check is not copied through. If a page's content can
 Bytes after the last operator the interpreter executed (a string or array cut off by the end of the data, operands without an operator) are dropped from the rewritten stream, since they were never checked against the areas.
 
 A page with areas is always written back from what was read.
+
+## What stays in the saved file
+
+These places are not cleaned, so text that was removed from a page can still be read in the saved file. Unless a row says otherwise, every version from 1.6.0 (the first with redaction) to 1.29.0 is affected. The ways around were run with 1.29.0 on test files, and the saved files searched afterwards; apply them to a document opened with `AllowEditing`, before `Save`. They cover what was tested and are no proof that a particular file is clean.
+
+| What stays | Way around |
+|---|---|
+| **XFA forms** (`/AcroForm /XFA`, for example the IRS Form W-9): a second copy of the form's text and values. On the W-9, every phone number and email address removed from the pages was still there. | `doc.Catalog.GetDictionary("AcroForm")?.RemoveEntry("XFA"); doc.Catalog.RemoveEntry("NeedsRendering");` |
+| **Tagged content in a form XObject**: the tags still point at the form as it was before redaction, with its text, and keep its `/ActualText` and `/Alt`. | `doc.RemoveTags();` right after opening (1.12.0 and later). The file loses its tags, and with them its structure for screen readers. |
+| **Tags of a removed link, form field or file attachment**: the tag's description, and the removed annotation itself with its address, tooltip, choices or attached file. | `doc.RemoveTags();` |
+| **Tag titles** (`/T` of a structure element). | `doc.RemoveTags();` |
+| **Kept annotations** (`Annotations = KeepRedacted`): the tooltip (`/TU`), choices (`/Opt`) and attached file (`/FS`). | Use the default, `Remove`. |
+| **Other widgets of a cleared field**, also on other pages: they keep their drawn value. | Add an area over every widget of the field. |
+| **Files listed by a page's `/AF`**, even with `RemoveEmbeddedFiles`, which removes only the document's `/AF` list. | `page.Dictionary.RemoveEntry("AF");` for each page, with `RemoveEmbeddedFiles = true`. |
+| **Scripts chained behind another action** (`/Next`) **or on a bookmark**, even with `RemoveJavaScript`. | `doc.Catalog.RemoveEntry("OpenAction");` for a chain behind the open action; `doc.Catalog.RemoveEntry("Outlines");` for bookmarks, which removes all of them. No tested way for chains elsewhere. |
+| **XMP values written with entities**: `MetadataTerms` compares the raw XML, so the term `Smith & Co` does not match `Smith &amp; Co`. | `doc.Catalog.RemoveEntry("Metadata");` |
+| **A page's `/PieceInfo` and `/Metadata`** (data stored by other programs, and the page's own metadata). | `page.Dictionary.RemoveEntry("PieceInfo"); page.Dictionary.RemoveEntry("Metadata");` for each page. |
+
+**Damaged files** (all versions from 1.0.0): a file whose page tree is lost can open with `PageCount` 0 and an empty `LostPages`. `Redact` then throws `ArgumentOutOfRangeException` for any page, but `ApplyRedactAnnotations` applies nothing without a warning and `Save` writes a file. Check that `PageCount` is above 0 and that `RedactAnnotationsApplied` is what you expect. OnePDF cannot recover the pages.
 
 ## Limits
 
