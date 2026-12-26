@@ -43,12 +43,12 @@ A page with areas is always written back from what was read.
 
 ## What stays in the saved file
 
-These places are not cleaned, so text that was removed from a page can still be read in the saved file. Unless a row says otherwise, every version from 1.6.0 (the first with redaction) to 1.29.0 is affected. The ways around were run with 1.29.0 on test files, and the saved files searched afterwards; apply them to a document opened with `AllowEditing`, before `Save`. They cover what was tested and are no proof that a particular file is clean.
+These places are not cleaned, so text that was removed from a page can still be read in the saved file. Unless a row says otherwise, every version from 1.6.0 (the first with redaction) to 1.29.0 is affected. The ways around were run with 1.29.0 on test files, and the saved files searched afterwards; apply them to a document opened with `AllowEditing`, before `Save`. They cover what was tested and are no proof that a particular file is clean. Before you pass the saved file on, search it for the text again, both the page text and the decoded streams.
 
 | What stays | Way around |
 |---|---|
 | **XFA forms** (`/AcroForm /XFA`, for example the IRS Form W-9): a second copy of the form's text and values. On the W-9, every phone number and email address removed from the pages was still there. | `doc.Catalog.GetDictionary("AcroForm")?.RemoveEntry("XFA"); doc.Catalog.RemoveEntry("NeedsRendering");` |
-| **Tagged content in a form XObject**: the tags still point at the form as it was before redaction, with its text, and keep its `/ActualText` and `/Alt`. | `doc.RemoveTags();` right after opening (1.12.0 and later). The file loses its tags, and with them its structure for screen readers. |
+| **Tagged content in a form XObject**: the tags still point at the form as it was before redaction, with its text, and keep its `/ActualText` and `/Alt`. | Search for the text first, then `doc.RemoveTags();`, then `Redact` (1.12.0 and later). Not before the search: without tags the reading order can change and a phrase may not be found. The file loses its tags, and with them its structure for screen readers. |
 | **Tags of a removed link, form field or file attachment**: the tag's description, and the removed annotation itself with its address, tooltip, choices or attached file. | `doc.RemoveTags();` |
 | **Tag titles** (`/T` of a structure element). | `doc.RemoveTags();` |
 | **Kept annotations** (`Annotations = KeepRedacted`): the tooltip (`/TU`), choices (`/Opt`) and attached file (`/FS`). | Use the default, `Remove`. |
